@@ -1,0 +1,76 @@
+"""Team attack and defence ratings fitted to match xG (spec D5)."""
+from collections import defaultdict
+from dataclasses import dataclass
+
+import numpy as np
+
+from .data import Context
+from .weights import recency_weight
+
+XG_BLEND = 0.7  # target = 70% xG + 30% actual goals: xG is steadier, goals keep it honest
+RIDGE = 4.0  # pulls ratings towards average; 11 games is a small sample
+NEWTON_STEPS = 50
+MAX_STEP = 0.5  # damp Newton steps so early iterations cannot overflow
+
+
+@dataclass
+class TeamRatings:
+    mu: float
+    home: float
+    attack: dict
+    defence: dict
+
+    def expected_goals(self, team: int, opponent: int, at_home: bool) -> float:
+        log_rate = self.mu + self.attack[team] - self.defence[opponent]
+        return float(np.exp(log_rate + (self.home if at_home else 0.0)))
+
+
+def match_xg(ctx: Context) -> dict:
+    """(fixture id, team id) -> summed player xG for finished fixtures."""
+    by_fixture = {f.id: f for f in ctx.fixtures if f.finished}
+    totals = defaultdict(float)
+    for player in ctx.players.values():
+        for row in player.history:
+            fixture = by_fixture.get(row["fixture"])
+            if fixture is None:
+                continue
+            team = fixture.home if row["was_home"] else fixture.away
+            totals[(fixture.id, team)] += float(row["expected_goals"])
+    return totals
+
+
+def fit_ratings(ctx: Context, half_life: float) -> TeamRatings:
+    teams = sorted(ctx.teams)
+    index = {t: i for i, t in enumerate(teams)}
+    n = len(teams)
+    xg = match_xg(ctx)
+    rows, targets, weights = [], [], []
+    for f in ctx.fixtures:
+        if not f.finished:
+            continue
+        w = recency_weight(f.gw, ctx.as_of_gw, half_life)
+        for team, opp, at_home, goals in (
+            (f.home, f.away, 1.0, f.home_goals),
+            (f.away, f.home, 0.0, f.away_goals),
+        ):
+            x = np.zeros(2 + 2 * n)
+            x[0], x[1] = 1.0, at_home
+            x[2 + index[team]] = 1.0
+            x[2 + n + index[opp]] = -1.0
+            rows.append(x)
+            targets.append(XG_BLEND * xg.get((f.id, team), 0.0) + (1 - XG_BLEND) * (goals or 0))
+            weights.append(w)
+    X, y, w = np.array(rows), np.array(targets), np.array(weights)
+    beta = np.zeros(2 + 2 * n)
+    beta[0] = np.log(max(np.average(y, weights=w), 0.1))
+    penalty = np.full(2 + 2 * n, RIDGE)
+    penalty[:2] = 0.0
+    for _ in range(NEWTON_STEPS):
+        rate = np.exp(X @ beta)
+        gradient = X.T @ (w * (y - rate)) - penalty * beta
+        hessian = (X * (w * rate)[:, None]).T @ X + np.diag(penalty)
+        step = np.linalg.solve(hessian, gradient)
+        beta += step / max(1.0, np.abs(step).max() / MAX_STEP)
+    attack = {t: float(beta[2 + index[t]]) for t in teams}
+    defence = {t: float(beta[2 + n + index[t]]) for t in teams}
+    return TeamRatings(mu=float(beta[0]), home=float(beta[1]), attack=attack, defence=defence)

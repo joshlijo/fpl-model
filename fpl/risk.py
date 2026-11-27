@@ -1,0 +1,67 @@
+"""Points against the field for one gameweek (spec D9).
+
+The field's score is estimated as the sum of every player's points weighted by their
+effective ownership (owners who start them + captains). Real captaincy numbers aren't public, so the
+field's captain picks are an estimate: shared among the ten most-owned attackers in
+proportion to ownership times expected points.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+from .data import Context
+from .projection import Projection
+
+CAPTAIN_CANDIDATES = 10
+STARTING_SHARE = 11 / 15  # owners bench some of their 15; assume an even 11 in 15 start
+
+
+@dataclass
+class Comparison:
+    mean_gain: float
+    sd_gain: float
+    p_better: float
+
+
+def _xi_points(proj: Projection, starters: list, captain: int):
+    samples = proj.samples
+    zero = np.zeros(len(next(iter(samples.values()))))
+    return sum(samples.get(p, zero) for p in starters) + samples.get(captain, zero)
+
+
+def compare(proj: Projection, plan_a, plan_b) -> Comparison:
+    """First-gameweek points of plan A minus plan B, on the same simulated matches."""
+    gw = proj.gws[0]
+    a = _xi_points(proj, plan_a.starters[gw], plan_a.captain[gw])
+    b = _xi_points(proj, plan_b.starters[gw], plan_b.captain[gw])
+    diff = a - b
+    return Comparison(float(diff.mean()), float(diff.std()), float((diff > 0).mean()))
+
+
+@dataclass
+class FieldRisk:
+    mean_vs_field: float
+    sd_vs_field: float
+    p_beat_field: float
+
+
+def effective_ownership(ctx: Context, proj: Projection, gw: int) -> dict:
+    eo = {pid: p.ownership / 100 * STARTING_SHARE for pid, p in ctx.players.items()}
+    attackers = sorted(
+        (p for p in ctx.players.values() if p.position >= 3),
+        key=lambda p: -p.ownership,
+    )[:CAPTAIN_CANDIDATES]
+    appeal = {p.id: p.ownership * proj.mean(p.id, gw) for p in attackers}
+    total = sum(appeal.values()) or 1.0
+    for pid, value in appeal.items():
+        eo[pid] += value / total
+    return eo
+
+
+def field_risk(ctx: Context, proj: Projection, starters: list, captain: int) -> FieldRisk:
+    gw = proj.gws[0]
+    eo = effective_ownership(ctx, proj, gw)
+    mine = _xi_points(proj, starters, captain)
+    field = sum(eo[p] * proj.samples[p] for p in proj.samples)
+    diff = mine - field
+    return FieldRisk(float(diff.mean()), float(diff.std()), float((diff > 0).mean()))

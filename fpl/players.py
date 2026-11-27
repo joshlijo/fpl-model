@@ -1,0 +1,147 @@
+"""Per-player rates (spec D3) and minutes model (spec D4)."""
+from collections import defaultdict
+from dataclasses import dataclass
+
+from .data import Context, Player
+from .teams import match_xg
+from .weights import recency_weight
+
+PRIOR_NINETIES = 4.0  # how many 90s of evidence the price/position prior is worth
+PRICE_BAND = 1.0  # prior uses players within £1.0m of this price
+STARTER_MINUTES = 60
+RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows")
+# BPS awarded per event, used to strip events out of a player's base BPS rate.
+BPS_GOAL = {1: 12, 2: 12, 3: 18, 4: 24}
+BPS_ASSIST = 9
+BPS_CLEAN_SHEET = {1: 12, 2: 12, 3: 0, 4: 0}
+BPS_SAVE = 2
+BPS_CONCEDED = {1: -4, 2: -4, 3: 0, 4: 0}
+
+
+@dataclass
+class Minutes:
+    p_start: float
+    p_sixty_if_start: float
+    start_minutes: float
+    p_cameo: float
+    cameo_minutes: float
+
+    @property
+    def expected(self) -> float:
+        return self.p_start * self.start_minutes + (1 - self.p_start) * self.p_cameo * self.cameo_minutes
+
+
+@dataclass
+class Profile:
+    player: Player
+    rates: dict  # per 90 (shares are fractions of team xG while on the pitch)
+    minutes: Minutes
+    nineties: float
+
+
+def _team_of_row(ctx: Context, row: dict) -> int:
+    fixture = next(f for f in ctx.fixtures if f.id == row["fixture"])
+    return fixture.home if row["was_home"] else fixture.away
+
+
+def raw_rates(ctx: Context, player: Player, half_life: float, team_xg: dict) -> tuple:
+    """Recency-weighted totals and weighted 90s for one player."""
+    sums = defaultdict(float)
+    nineties = 0.0
+    for row in player.history:
+        minutes = row["minutes"]
+        if minutes == 0:
+            continue
+        w = recency_weight(row["round"], ctx.as_of_gw, half_life)
+        frac = minutes / 90
+        team_xg_on_pitch = team_xg.get((row["fixture"], _team_of_row(ctx, row)), 0.0) * frac
+        pos = player.position
+        events_bps = (
+            BPS_GOAL[pos] * row["goals_scored"]
+            + BPS_ASSIST * row["assists"]
+            + BPS_CLEAN_SHEET[pos] * row["clean_sheets"]
+            + BPS_SAVE * row["saves"]
+            + BPS_CONCEDED[pos] * row["goals_conceded"]
+        )
+        sums["xg"] += w * float(row["expected_goals"])
+        sums["xa"] += w * float(row["expected_assists"])
+        sums["team_xg"] += w * team_xg_on_pitch
+        sums["defcon"] += w * row.get("defensive_contribution", 0)
+        sums["saves"] += w * row["saves"]
+        sums["bps_base"] += w * (row["bps"] - events_bps)
+        sums["yellows"] += w * row["yellow_cards"]
+        nineties += w * frac
+    return sums, nineties
+
+
+def _per_ninety(sums: dict, nineties: float) -> dict:
+    team = max(sums["team_xg"], 1e-6)
+    return {
+        "goal_share": sums["xg"] / team,
+        "assist_share": sums["xa"] / team,
+        "defcon": sums["defcon"] / max(nineties, 1e-6),
+        "saves": sums["saves"] / max(nineties, 1e-6),
+        "bps_base": sums["bps_base"] / max(nineties, 1e-6),
+        "yellows": sums["yellows"] / max(nineties, 1e-6),
+    }
+
+
+def minutes_model(ctx: Context, player: Player, half_life: float) -> Minutes:
+    w_all = w_start = w_sixty = w_bench = w_cameo = 0.0
+    start_mins = cameo_mins = 0.0
+    for row in player.history:
+        w = recency_weight(row["round"], ctx.as_of_gw, half_life)
+        w_all += w
+        if row["starts"]:
+            w_start += w
+            start_mins += w * row["minutes"]
+            w_sixty += w * (row["minutes"] >= STARTER_MINUTES)
+        else:
+            w_bench += w
+            if row["minutes"] > 0:
+                w_cameo += w
+                cameo_mins += w * row["minutes"]
+    if w_all == 0:
+        return Minutes(0.0, 0.0, 0.0, 0.0, 0.0)
+    return Minutes(
+        p_start=w_start / w_all,
+        p_sixty_if_start=w_sixty / w_start if w_start else 0.0,
+        start_minutes=start_mins / w_start if w_start else 0.0,
+        p_cameo=w_cameo / w_bench if w_bench else 0.0,
+        cameo_minutes=cameo_mins / w_cameo if w_cameo else 0.0,
+    )
+
+
+def build_profiles(ctx: Context, rate_half_life: float, minutes_half_life: float) -> dict:
+    team_xg = match_xg(ctx)
+    raw = {pid: raw_rates(ctx, p, rate_half_life, team_xg) for pid, p in ctx.players.items()}
+    profiles = {}
+    for pid, player in ctx.players.items():
+        sums, nineties = raw[pid]
+        peers = [
+            q
+            for q in ctx.players.values()
+            if q.position == player.position
+            and abs(q.price - player.price) <= PRICE_BAND
+            and raw[q.id][1] > 1
+        ]
+        prior = _prior(peers, raw)
+        own = _per_ninety(sums, nineties) if nineties > 0 else prior
+        k = PRIOR_NINETIES
+        rates = {key: (own[key] * nineties + prior[key] * k) / (nineties + k) for key in RATE_KEYS}
+        profiles[pid] = Profile(player, rates, minutes_model(ctx, player, minutes_half_life), nineties)
+    return profiles
+
+
+def _prior(peers: list, raw: dict) -> dict:
+    if not peers:
+        return {key: 0.0 for key in RATE_KEYS}
+    total = defaultdict(float)
+    weight = 0.0
+    for q in peers:
+        sums, nineties = raw[q.id]
+        rates = _per_ninety(sums, nineties)
+        for key in RATE_KEYS:
+            total[key] += rates[key] * nineties
+        weight += nineties
+    return {key: total[key] / weight for key in RATE_KEYS}

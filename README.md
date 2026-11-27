@@ -28,6 +28,9 @@ Create `config.local.json` (git-ignored):
 |---|---|
 | Plan (writes `reports/gw<N>-plan.md`) | `.venv/bin/python -W ignore -m fpl plan` |
 | Plan with fresh data | `.venv/bin/python -W ignore -m fpl plan --refresh` |
+| Backtest GW4 to the latest finished week (writes `docs/backtest-results.md`, about 5 s) | `.venv/bin/python -W ignore -m fpl backtest` |
+| Backtest and tune settings (about 3 min) | `.venv/bin/python -W ignore -m fpl backtest --tune` |
+| Reuse an older API cache | add `--day YYYY-MM-DD` |
 | Tests | `.venv/bin/python -m pytest -q` |
 
 A full plan takes about 10 minutes, mostly in the optimiser (seven squad scenarios over eight gameweeks).
@@ -45,5 +48,6 @@ A full plan takes about 10 minutes, mostly in the optimiser (seven squad scenari
 | Points against the field | `fpl/risk.py` |
 | Tonight's price changes | `fpl/prices.py` |
 | Report | `fpl/report.py` |
+| Backtest and tuning | `fpl/backtest.py` |
 
 The `-W ignore` hides spurious floating-point warnings that numpy 2.0 prints on macOS's Accelerate library; the results are finite (checked).

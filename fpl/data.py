@@ -52,12 +52,22 @@ def next_gw(bootstrap: dict) -> int:
 
 
 def build_context(raw: dict, as_of_gw: int = 0) -> Context:
+    """Only data before `as_of_gw` is used. For a past gameweek (a backtest), price, team and
+    ownership come from the player's last history row before it, and today's flags are
+    dropped (spec D19)."""
     bootstrap = raw["bootstrap"]
-    as_of = as_of_gw or next_gw(bootstrap)
+    upcoming = next_gw(bootstrap)
+    as_of = as_of_gw or upcoming
+    past = as_of < upcoming
+    home_away = {f["id"]: (f["team_h"], f["team_a"]) for f in raw["fixtures"]}
+    total_managers = bootstrap.get("total_players") or 1
     players = {}
     for e in bootstrap["elements"]:
-        history = [h for h in raw["histories"].get(e["id"], []) if h["round"] < as_of]
-        players[e["id"]] = Player(
+        history = sorted(
+            (h for h in raw["histories"].get(e["id"], []) if h["round"] < as_of),
+            key=lambda h: (h["round"], h.get("kickoff_time") or ""),
+        )
+        player = Player(
             id=e["id"],
             name=e["web_name"],
             team=e["team"],
@@ -69,20 +79,41 @@ def build_context(raw: dict, as_of_gw: int = 0) -> Context:
             news=e["news"],
             ownership=float(e["selected_by_percent"]),
             penalties_order=e["penalties_order"],
-            history=sorted(history, key=lambda h: h["round"]),
+            history=history,
             raw=e,
         )
+        if past:
+            _as_of_then(player, history, home_away, total_managers)
+        players[e["id"]] = player
     fixtures = [
         Fixture(
             id=f["id"],
             gw=f["event"],
             home=f["team_h"],
             away=f["team_a"],
-            finished=bool(f["finished"]) and f["event"] is not None and f["event"] < as_of,
-            home_goals=f["team_h_score"],
-            away_goals=f["team_a_score"],
+            finished=bool(f["finished"]) and _before(f, as_of),
+            home_goals=f["team_h_score"] if _before(f, as_of) else None,
+            away_goals=f["team_a_score"] if _before(f, as_of) else None,
         )
         for f in raw["fixtures"]
     ]
     teams = {t["id"]: t["short_name"] for t in bootstrap["teams"]}
     return Context(as_of, players, teams, fixtures, bootstrap)
+
+
+def _before(fixture: dict, as_of: int) -> bool:
+    return fixture["event"] is not None and fixture["event"] < as_of
+
+
+def _as_of_then(player: Player, history: list, home_away: dict, total_managers: int) -> None:
+    """Replace today's price, team, ownership and flags with what was known before the cutoff."""
+    player.status, player.chance_next, player.news = "a", None, ""
+    if not history:
+        player.price = player.start_price
+        return
+    last = history[-1]
+    player.price = last["value"] / 10 if "value" in last else player.start_price
+    if "was_home" in last:
+        home, away = home_away[last["fixture"]]
+        player.team = home if last["was_home"] else away
+    player.ownership = 100 * last.get("selected", 0) / total_managers  # approximate: total grows

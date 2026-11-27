@@ -168,3 +168,109 @@ def test_context_never_sees_the_future():
     ctx = build_context(raw, as_of_gw=10)
     assert [h["round"] for h in ctx.players[1].history] == [9]
     assert [f.gw for f in ctx.fixtures if f.finished] == [9]
+
+
+def _toy_season(rounds=6, next_gw=7):
+    """Four teams, four players each, a full set of history rows (enough to run project)."""
+    rng = np.random.default_rng(3)
+    pairs = [((1, 2), (3, 4)), ((1, 3), (2, 4)), ((1, 4), (2, 3))]
+    fixtures, fid = [], 0
+    for g in range(1, rounds + 1):
+        for home, away in pairs[(g - 1) % 3]:
+            fid += 1
+            fixtures.append({
+                "id": fid, "event": g, "team_h": home, "team_a": away, "finished": True,
+                "team_h_score": int(rng.integers(0, 4)), "team_a_score": int(rng.integers(0, 3)),
+            })
+    elements, histories, pid = [], {}, 0
+    for team in (1, 2, 3, 4):
+        for position in (1, 2, 3, 4):
+            pid += 1
+            elements.append({
+                "id": pid, "web_name": f"p{pid}", "team": team, "element_type": position,
+                "now_cost": 50 + 5 * position, "cost_change_start": 0, "status": "a",
+                "chance_of_playing_next_round": None, "news": "", "selected_by_percent": "5.0",
+                "penalties_order": None, "minutes": 500,
+            })
+            rows = []
+            for f in fixtures:
+                if team not in (f["team_h"], f["team_a"]):
+                    continue
+                rows.append({
+                    "round": f["event"], "fixture": f["id"], "was_home": f["team_h"] == team,
+                    "minutes": 90, "starts": 1, "expected_goals": str(0.1 * position),
+                    "expected_assists": "0.1", "defensive_contribution": 8, "saves": 3 * (position == 1),
+                    "bps": 15, "yellow_cards": 0, "goals_scored": 0, "assists": 0,
+                    "clean_sheets": 0, "goals_conceded": 1, "value": 45 + 5 * position + f["event"],
+                    "total_points": 2, "selected": 1000,
+                })
+            histories[pid] = rows
+    bootstrap = dict(BOOTSTRAP)
+    bootstrap.update({
+        "elements": elements,
+        "teams": [{"id": t, "short_name": f"T{t}"} for t in (1, 2, 3, 4)],
+        "events": [{"id": g, "is_next": g == next_gw, "deadline_time": f"2026-09-{g:02d}T10:00:00Z"}
+                   for g in range(1, 20)],
+        "total_players": 100_000,
+    })
+    return {"bootstrap": bootstrap, "fixtures": fixtures, "histories": histories}
+
+
+def test_backtest_projection_ignores_everything_from_the_cutoff_on():
+    """Spec D19: rows from the cutoff on, and today's prices, flags and teams, change nothing."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.projection import Settings, project
+
+    raw = _toy_season()
+    cutoff = 5
+    ctx = build_context(raw, as_of_gw=cutoff)
+    # price and team come from the last row before the cutoff, not from today
+    assert ctx.players[3].price == raw["histories"][3][cutoff - 2]["value"] / 10
+    before = project(ctx, [cutoff], Settings(sims=2000), use_flags=False)
+
+    future = copy.deepcopy(raw)
+    for rows in future["histories"].values():
+        for row in rows:
+            if row["round"] >= cutoff:
+                row.update(expected_goals="2.5", goals_scored=3, bps=80, minutes=10, total_points=20)
+    for e in future["bootstrap"]["elements"]:
+        e.update(now_cost=e["now_cost"] + 30, status="i", chance_of_playing_next_round=0,
+                 team=5 - e["team"], selected_by_percent="60.0")
+    for f in future["fixtures"]:
+        if f["event"] >= cutoff:
+            f.update(team_h_score=7, team_a_score=7)
+    after = project(build_context(future, as_of_gw=cutoff), [cutoff], Settings(sims=2000), use_flags=False)
+
+    assert before.summaries.keys() == after.summaries.keys()
+    for key, summary in before.summaries.items():
+        assert summary.mean == after.summaries[key].mean
+
+
+def test_walk_forward_keeps_only_changes_that_beat_noise():
+    """Spec D17: pick on earlier weeks, score on the check week, keep only gains above 1 se."""
+    from fpl.backtest import Metrics, walk_forward
+
+    def weeks(corrs, mae=1.5):
+        return {gw: Metrics(300, c, mae, 0.0) for gw, c in zip(range(4, 12), corrs)}
+
+    steady = {  # value 2 is better every week by about 0.02
+        1: weeks([0.40] * 8),
+        2: weeks([0.42, 0.43, 0.42, 0.41, 0.42, 0.43, 0.42, 0.42]),
+    }
+    verdict = walk_forward("x", steady, default=1, check_weeks=[8, 9, 10, 11])
+    assert verdict.picks == {8: 2, 9: 2, 10: 2, 11: 2}
+    assert verdict.keep and verdict.best_overall == 2
+
+    noisy = {  # value 2 wins early, then swings either side of the default
+        1: weeks([0.40] * 8),
+        2: weeks([0.45, 0.45, 0.45, 0.45, 0.30, 0.47, 0.33, 0.46]),
+    }
+    assert not walk_forward("x", noisy, default=1, check_weeks=[8, 9, 10, 11]).keep
+
+    worse_error = {  # better ranking but clearly worse mean error
+        1: weeks([0.40] * 8, mae=1.5),
+        2: {gw: Metrics(300, 0.42 + 0.001 * gw, 1.6 + 0.001 * gw, 0.0) for gw in range(4, 12)},
+    }
+    assert not walk_forward("x", worse_error, default=1, check_weeks=[8, 9, 10, 11]).keep

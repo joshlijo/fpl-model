@@ -8,7 +8,7 @@ from .data import Context
 from .weights import recency_weight
 
 XG_BLEND = 0.7  # target = 70% xG + 30% actual goals: xG is steadier, goals keep it honest
-RIDGE = 4.0  # pulls ratings towards average; 11 games is a small sample
+RIDGE = 1.0  # pulls ratings towards average; tuned 27 Nov 2026 (spec D18), was 4
 NEWTON_STEPS = 50
 MAX_STEP = 0.5  # damp Newton steps so early iterations cannot overflow
 
@@ -39,7 +39,9 @@ def match_xg(ctx: Context) -> dict:
     return totals
 
 
-def fit_ratings(ctx: Context, half_life: float) -> TeamRatings:
+def fit_ratings(
+    ctx: Context, half_life: float, ridge: float = RIDGE, xg_blend: float = XG_BLEND
+) -> TeamRatings:
     teams = sorted(ctx.teams)
     index = {t: i for i, t in enumerate(teams)}
     n = len(teams)
@@ -58,12 +60,12 @@ def fit_ratings(ctx: Context, half_life: float) -> TeamRatings:
             x[2 + index[team]] = 1.0
             x[2 + n + index[opp]] = -1.0
             rows.append(x)
-            targets.append(XG_BLEND * xg.get((f.id, team), 0.0) + (1 - XG_BLEND) * (goals or 0))
+            targets.append(xg_blend * xg.get((f.id, team), 0.0) + (1 - xg_blend) * (goals or 0))
             weights.append(w)
     X, y, w = np.array(rows), np.array(targets), np.array(weights)
     beta = np.zeros(2 + 2 * n)
     beta[0] = np.log(max(np.average(y, weights=w), 0.1))
-    penalty = np.full(2 + 2 * n, RIDGE)
+    penalty = np.full(2 + 2 * n, ridge)
     penalty[:2] = 0.0
     for _ in range(NEWTON_STEPS):
         rate = np.exp(X @ beta)

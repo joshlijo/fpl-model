@@ -112,7 +112,9 @@ def minutes_model(ctx: Context, player: Player, half_life: float) -> Minutes:
     )
 
 
-def build_profiles(ctx: Context, rate_half_life: float, minutes_half_life: float) -> dict:
+def build_profiles(
+    ctx: Context, rate_half_life: float, minutes_half_life: float, prior_nineties: float = PRIOR_NINETIES
+) -> dict:
     team_xg = match_xg(ctx)
     raw = {pid: raw_rates(ctx, p, rate_half_life, team_xg) for pid, p in ctx.players.items()}
     profiles = {}
@@ -127,7 +129,7 @@ def build_profiles(ctx: Context, rate_half_life: float, minutes_half_life: float
         ]
         prior = _prior(peers, raw)
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
-        k = PRIOR_NINETIES
+        k = prior_nineties
         rates = {key: (own[key] * nineties + prior[key] * k) / (nineties + k) for key in RATE_KEYS}
         profiles[pid] = Profile(player, rates, minutes_model(ctx, player, minutes_half_life), nineties)
     return profiles

@@ -274,3 +274,70 @@ def test_walk_forward_keeps_only_changes_that_beat_noise():
         2: {gw: Metrics(300, 0.42 + 0.001 * gw, 1.6 + 0.001 * gw, 0.0) for gw in range(4, 12)},
     }
     assert not walk_forward("x", worse_error, default=1, check_weeks=[8, 9, 10, 11]).keep
+
+
+def test_start_chance_is_shrunk_towards_the_position_rate():
+    """Spec D26: p_start = (weighted starts + k x base) / (weighted games + k)."""
+    from types import SimpleNamespace
+
+    from fpl.players import StartBase, minutes_model
+
+    ctx = SimpleNamespace(as_of_gw=10)
+    rows = lambda starts: [
+        {"round": g, "starts": s, "minutes": 70 if s else 0} for g, s in zip((7, 8, 9), starts)
+    ]
+    w = sum(recency_weight(g, 10, 2.0) for g in (7, 8, 9))
+    base = StartBase(rate=0.4, p_sixty=0.85, minutes=80.0)
+    nailed = make_player(1, 3, 1, history=rows([1, 1, 1]))
+    benched = make_player(2, 3, 1, history=rows([0, 0, 0]))
+    assert minutes_model(ctx, nailed, 2.0).p_start == 1.0
+    shrunk = minutes_model(ctx, nailed, 2.0, start_prior=0.5, start_base=base)
+    assert abs(shrunk.p_start - (w + 0.2) / (w + 0.5)) < 1e-12
+    assert shrunk.p_sixty_if_start == 1.0 and shrunk.start_minutes == 70  # own starts kept
+    low = minutes_model(ctx, benched, 2.0, start_prior=0.5, start_base=base)
+    assert abs(low.p_start - 0.2 / (w + 0.5)) < 1e-12
+    # no starts of his own: a start looks like the position's starters (spec D26, revised)
+    assert low.p_sixty_if_start == 0.85 and low.start_minutes == 80.0
+
+
+def test_start_base_rates_use_only_rows_before_the_cutoff():
+    from fpl.data import build_context
+    from fpl.players import start_base_rates
+
+    raw = _toy_season()
+    for rows in raw["histories"].values():
+        for row in rows:
+            if row["round"] >= 5:
+                row.update(starts=0, minutes=10)
+    bases = start_base_rates(build_context(raw, as_of_gw=5))
+    assert {pos: (b.rate, b.p_sixty, b.minutes) for pos, b in bases.items()} == {
+        pos: (1.0, 1.0, 90.0) for pos in (1, 2, 3, 4)
+    }
+
+
+def test_actual_sources_add_up_to_total_points():
+    """Spec D20/D25: the actual split must reconcile with FPL's own total."""
+    from fpl.backtest import actual_sources
+
+    scoring = Scoring.from_bootstrap(BOOTSTRAP)
+    row = {
+        "minutes": 90, "goals_scored": 1, "assists": 2, "bonus": 3, "clean_sheets": 1,
+        "goals_conceded": 3, "saves": 0, "defensive_contribution": 11, "yellow_cards": 1,
+        "red_cards": 0, "own_goals": 1, "penalties_missed": 0, "penalties_saved": 0,
+    }
+    # DEF: 2 + 6 + 6 + 3 + 4 - 1 (3 conceded) + 2 (defcon 11 >= 10) - 1 - 2 = 19
+    parts = actual_sources(row, 2, scoring)
+    assert sum(parts.values()) == 19
+    assert parts["defcon"] == 2 and parts["cards_other"] == -3
+
+
+def test_predicted_sources_add_up_to_the_projection():
+    from fpl.data import build_context
+    from fpl.projection import Settings, project
+
+    ctx = build_context(_toy_season(), as_of_gw=5)
+    proj = project(ctx, [5], Settings(sims=2000), use_flags=False)
+    assert proj.sources
+    for key, parts in proj.sources.items():
+        assert abs(sum(parts.values()) - proj.summaries[key].mean) < 1e-9
+        assert parts["bonus"] >= 0

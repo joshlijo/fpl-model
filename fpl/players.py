@@ -7,6 +7,7 @@ from .teams import match_xg
 from .weights import recency_weight
 
 PRIOR_NINETIES = 4.0  # how many 90s of evidence the price/position prior is worth
+START_PRIOR = 0.5  # pseudo-games pulling the start chance towards the position's rate (spec D26)
 PRICE_BAND = 1.0  # prior uses players within £1.0m of this price
 STARTER_MINUTES = 60
 RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows")
@@ -86,7 +87,43 @@ def _per_ninety(sums: dict, nineties: float) -> dict:
     }
 
 
-def minutes_model(ctx: Context, player: Player, half_life: float) -> Minutes:
+@dataclass
+class StartBase:
+    """What a start looks like for a position, from history rows before the cutoff (spec D26)."""
+    rate: float  # share of rows that were starts
+    p_sixty: float  # share of starts lasting 60+ minutes
+    minutes: float  # mean minutes in a start
+
+
+def start_base_rates(ctx: Context) -> dict:
+    rows, starts, sixty, minutes = (defaultdict(float) for _ in range(4))
+    for player in ctx.players.values():
+        for row in player.history:
+            rows[player.position] += 1
+            if row["starts"]:
+                starts[player.position] += 1
+                sixty[player.position] += row["minutes"] >= STARTER_MINUTES
+                minutes[player.position] += row["minutes"]
+    return {
+        pos: StartBase(
+            rate=starts[pos] / rows[pos],
+            p_sixty=sixty[pos] / starts[pos] if starts[pos] else 0.0,
+            minutes=minutes[pos] / starts[pos] if starts[pos] else 0.0,
+        )
+        for pos in rows
+    }
+
+
+def minutes_model(
+    ctx: Context,
+    player: Player,
+    half_life: float,
+    start_prior: float = 0.0,
+    start_base: StartBase = None,
+) -> Minutes:
+    """Raw frequencies from ~2.4 weighted games sit at exactly 0 or 1, so the start chance is
+    pulled towards the position's start rate by `start_prior` pseudo-games. A player with no
+    starts of his own gets the position's 60+ chance and start minutes (spec D26)."""
     w_all = w_start = w_sixty = w_bench = w_cameo = 0.0
     start_mins = cameo_mins = 0.0
     for row in player.history:
@@ -103,19 +140,25 @@ def minutes_model(ctx: Context, player: Player, half_life: float) -> Minutes:
                 cameo_mins += w * row["minutes"]
     if w_all == 0:
         return Minutes(0.0, 0.0, 0.0, 0.0, 0.0)
+    base = start_base or StartBase(0.0, 0.0, 0.0)
     return Minutes(
-        p_start=w_start / w_all,
-        p_sixty_if_start=w_sixty / w_start if w_start else 0.0,
-        start_minutes=start_mins / w_start if w_start else 0.0,
+        p_start=(w_start + start_prior * base.rate) / (w_all + start_prior),
+        p_sixty_if_start=w_sixty / w_start if w_start else base.p_sixty,
+        start_minutes=start_mins / w_start if w_start else base.minutes,
         p_cameo=w_cameo / w_bench if w_bench else 0.0,
         cameo_minutes=cameo_mins / w_cameo if w_cameo else 0.0,
     )
 
 
 def build_profiles(
-    ctx: Context, rate_half_life: float, minutes_half_life: float, prior_nineties: float = PRIOR_NINETIES
+    ctx: Context,
+    rate_half_life: float,
+    minutes_half_life: float,
+    prior_nineties: float = PRIOR_NINETIES,
+    start_prior: float = START_PRIOR,
 ) -> dict:
     team_xg = match_xg(ctx)
+    start_base = start_base_rates(ctx)
     raw = {pid: raw_rates(ctx, p, rate_half_life, team_xg) for pid, p in ctx.players.items()}
     profiles = {}
     for pid, player in ctx.players.items():
@@ -131,7 +174,10 @@ def build_profiles(
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
         k = prior_nineties
         rates = {key: (own[key] * nineties + prior[key] * k) / (nineties + k) for key in RATE_KEYS}
-        profiles[pid] = Profile(player, rates, minutes_model(ctx, player, minutes_half_life), nineties)
+        minutes = minutes_model(
+            ctx, player, minutes_half_life, start_prior, start_base.get(player.position)
+        )
+        profiles[pid] = Profile(player, rates, minutes, nineties)
     return profiles
 
 

@@ -20,6 +20,12 @@ class Scoring:
     save: int
     defcon: dict
     bonus: int
+    # Only used to split actual points by source (spec D25); FPL defaults if absent.
+    yellow: int = -1
+    red: int = -3
+    own_goal: int = -2
+    penalty_saved: int = 5
+    penalty_missed: int = -2
 
     @classmethod
     def from_bootstrap(cls, bootstrap: dict) -> "Scoring":
@@ -38,4 +44,9 @@ class Scoring:
             save=raw["saves"],
             defcon=by_type(raw["defensive_contribution"]),
             bonus=raw["bonus"],
+            yellow=raw.get("yellow_cards", -1),
+            red=raw.get("red_cards", -3),
+            own_goal=raw.get("own_goals", -2),
+            penalty_saved=raw.get("penalties_saved", 5),
+            penalty_missed=raw.get("penalties_missed", -2),
         )

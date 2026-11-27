@@ -41,7 +41,7 @@ A full plan takes about 10 minutes, mostly in the optimiser (seven squad scenari
 |---|---|
 | Fetch and cache the API | `fpl/api.py` |
 | Team attack and defence ratings from match xG | `fpl/teams.py` |
-| Player rates (form-weighted, pulled towards a price/position prior) and minutes | `fpl/players.py` |
+| Player rates (form-weighted, pulled towards a price/position prior) and minutes (start chance shrunk towards the position's rate) | `fpl/players.py` |
 | Injury and suspension flags per gameweek | `fpl/availability.py` |
 | Monte Carlo of every fixture, scored with FPL's rules, bonus from simulated BPS | `fpl/simulate.py` |
 | Squad, XI, captain, transfers and Bench Boost over the horizon | `fpl/optimise.py`, `fpl/planner.py` |

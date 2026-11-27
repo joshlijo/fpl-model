@@ -4,13 +4,21 @@ For each finished gameweek from FIRST_GW, rebuild the model from data before it,
 and compare with actual points against two baselines. Tuning varies one setting at a time
 and keeps a change only if it wins walk-forward checks by more than the week-to-week noise.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from statistics import mean, stdev
 
 import numpy as np
 
 from .data import build_context
 from .projection import Settings, project
+from .scoring import (
+    DEFCON_THRESHOLD,
+    GOALS_PER_CONCEDED_POINT,
+    LONG_PLAY_MINUTES,
+    SAVES_PER_POINT,
+    Scoring,
+)
+from .simulate import SOURCES
 
 FIRST_GW = 4
 POOL_LOOKBACK = 3  # pool: played in any of the 3 gameweeks before (known in advance)
@@ -30,6 +38,14 @@ PRICE_BANDS = ((0, 5, "under £5m"), (5, 7, "£5–6.9m"), (7, 9, "£7–8.9m"),
 CALIBRATION_EDGES = (0, 1, 2, 3, 4, 5, 6, 99)
 METHODS = ("model", "last5", "season")
 METHOD_NAMES = {"model": "Model", "last5": "Last-5 pts/game", "season": "Season pts/game"}
+GROUP_SIZE = 30  # spec D20: top MID/FWD by xG + xA per 90 before the week
+GROUP_MIN_MINUTES = 450
+ALL_SOURCES = (*SOURCES, "bonus")
+SOURCE_NAMES = {
+    "appearance": "Appearance", "goals": "Goals", "assists": "Assists", "bonus": "Bonus",
+    "clean_sheets": "Clean sheets", "conceded_saves": "Conceded and saves", "defcon": "Defcon",
+    "cards_other": "Cards, own goals, penalties",
+}
 
 
 @dataclass
@@ -44,11 +60,52 @@ class Row:
     model: float
     last5: float
     season: float
+    in_group: bool = False  # spec D20 attacker group
+    pred_sources: dict = field(default_factory=dict)
+    act_sources: dict = field(default_factory=dict)
+
+
+def actual_sources(row: dict, position: int, scoring: Scoring) -> dict:
+    """FPL points in one history row split by source; adds up to `total_points` (spec D25)."""
+    minutes = row["minutes"]
+    conceded = (row["goals_conceded"] // GOALS_PER_CONCEDED_POINT) * scoring.conceded[position]
+    return {
+        "appearance": (
+            scoring.long_play if minutes >= LONG_PLAY_MINUTES else scoring.short_play if minutes else 0
+        ),
+        "goals": row["goals_scored"] * scoring.goal[position],
+        "assists": row["assists"] * scoring.assist,
+        "clean_sheets": row["clean_sheets"] * scoring.clean_sheet[position],
+        "conceded_saves": conceded + (row["saves"] // SAVES_PER_POINT) * scoring.save,
+        "defcon": scoring.defcon[position]
+        * (row.get("defensive_contribution", 0) >= DEFCON_THRESHOLD[position]),
+        "cards_other": row["yellow_cards"] * scoring.yellow
+        + row["red_cards"] * scoring.red
+        + row["own_goals"] * scoring.own_goal
+        + row["penalties_saved"] * scoring.penalty_saved
+        + row["penalties_missed"] * scoring.penalty_missed,
+        "bonus": row["bonus"] * scoring.bonus,
+    }
+
+
+def attacker_group(ctx) -> set:
+    """Spec D20: the 30 MID/FWD with the highest xG + xA per 90, 450+ minutes before the week."""
+    ranked = []
+    for pid, player in ctx.players.items():
+        minutes = sum(h["minutes"] for h in player.history)
+        if player.position in (3, 4) and minutes >= GROUP_MIN_MINUTES:
+            xgi = sum(
+                float(h["expected_goals"]) + float(h["expected_assists"]) for h in player.history
+            )
+            ranked.append((xgi / minutes * 90, pid))
+    return {pid for _, pid in sorted(ranked, reverse=True)[:GROUP_SIZE]}
 
 
 def week_rows(raw: dict, gw: int, settings: Settings) -> list:
     ctx = build_context(raw, as_of_gw=gw)
     proj = project(ctx, [gw], settings, use_flags=False)
+    scoring = Scoring.from_bootstrap(ctx.bootstrap)
+    group = attacker_group(ctx)
     rows = []
     for pid, player in ctx.players.items():
         this_week = [h for h in raw["histories"].get(pid, []) if h["round"] == gw]
@@ -57,6 +114,10 @@ def week_rows(raw: dict, gw: int, settings: Settings) -> list:
         before = player.history
         games = len(this_week)  # fixtures that week (known from the schedule)
         points = [h["total_points"] for h in before]
+        act_sources = dict.fromkeys(ALL_SOURCES, 0.0)
+        for h in this_week:
+            for key, value in actual_sources(h, player.position, scoring).items():
+                act_sources[key] += value
         rows.append(Row(
             pid=pid,
             gw=gw,
@@ -68,6 +129,9 @@ def week_rows(raw: dict, gw: int, settings: Settings) -> list:
             model=proj.mean(pid, gw),
             last5=games * (mean(points[-LAST_N:]) if points else 0.0),
             season=games * (mean(points) if points else 0.0),
+            in_group=pid in group,
+            pred_sources=proj.sources.get((pid, gw), dict.fromkeys(ALL_SOURCES, 0.0)),
+            act_sources=act_sources,
         ))
     return rows
 
@@ -204,6 +268,49 @@ def _calibration(rows: list) -> list:
     return lines
 
 
+def _sources_table(groups: list) -> list:
+    """Spec D25: mean predicted and actual points per player-game, by source."""
+    labels = [f"{label} predicted | {label} actual | {label} gap" for label, _ in groups]
+    head = "| Source | " + " | ".join(labels) + " |"
+    lines = [head, "|" + "---|" * (1 + 3 * len(groups))]
+    for key in (*ALL_SOURCES, "total"):
+        cells = []
+        for _, rows in groups:
+            if key == "total":
+                pred, act = mean(r.model for r in rows), mean(r.actual for r in rows)
+            else:
+                pred = mean(r.pred_sources.get(key, 0.0) for r in rows)
+                act = mean(r.act_sources.get(key, 0.0) for r in rows)
+            cells.append(f"{pred:.2f} | {act:.2f} | {act - pred:+.2f}")
+        name = "**Total**" if key == "total" else SOURCE_NAMES[key]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    counts = [cell for _, rows in groups for cell in (str(len(rows)), "", "")]
+    lines.append("| Player-games | " + " | ".join(counts) + " |")
+    return lines
+
+
+def slope(rows: list) -> float:
+    """Slope of actual on predicted points: 1 is calibrated, below 1 means over-spread."""
+    if len(rows) < 3:
+        return float("nan")
+    return float(np.polyfit([r.model for r in rows], [r.actual for r in rows], 1)[0])
+
+
+def _slope_table(rows: list) -> list:
+    lines = [
+        "| Position | Player-games | Slope (actual on predicted) | Mean predicted | Mean actual |",
+        "|---|---|---|---|---|",
+    ]
+    for pos, name in POSITIONS.items():
+        group = [r for r in rows if r.position == pos]
+        if group:
+            lines.append(
+                f"| {name} | {len(group)} | {_fmt(slope(group))} "
+                f"| {mean(r.model for r in group):.2f} | {mean(r.actual for r in group):.2f} |"
+            )
+    return lines
+
+
 def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: list = None) -> str:
     gws = sorted({r.gw for r in rows})
     p = pool(rows)
@@ -248,11 +355,34 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
         "",
         *_compare_table([(label, [r for r in p if lo <= r.price < hi]) for lo, hi, label in PRICE_BANDS]),
         "",
+        "## Calibration slope by position (pool)",
+        "",
+        "Slope of actual on predicted points. 1 is calibrated; below 1 means the predictions are "
+        "too spread out (the top ones too high, the bottom ones too low). Spec D26.",
+        "",
+        *_slope_table(p),
+        "",
+        "## Points by source (pool)",
+        "",
+        f"Mean points per player-game. Attacker group (spec D20): each week, the {GROUP_SIZE} "
+        f"midfielders and forwards with the highest xG + xA per 90 and {GROUP_MIN_MINUTES}+ "
+        "minutes before it. Gap = actual − predicted. Bonus predicted = the total minus the "
+        "other sources.",
+        "",
+        *_sources_table([
+            ("Group", [r for r in p if r.in_group]),
+            ("Other MID/FWD", [r for r in p if not r.in_group and r.position in (3, 4)]),
+            ("Everyone", p),
+        ]),
+        "",
         "## Settings used",
         "",
         "| Setting | Value |",
         "|---|---|",
-        *[f"| `{name}` | {getattr(settings, name)} |" for name in (*GRID, "sims", "seed")],
+        *[
+            f"| `{name}` | {getattr(settings, name)} |"
+            for name in (*GRID, "start_prior", "sims", "seed")
+        ],
     ]
     if verdicts:
         out += ["", *_tuning_section(verdicts)]

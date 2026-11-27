@@ -21,6 +21,10 @@ BPS_NOISE = 4.0  # spread of the BPS a player earns beyond the modelled events
 BONUS_POINTS = (3, 2, 1)
 MIN_EXPECTED_MINUTES = 5
 DEFAULT_ASSISTS_PER_GOAL = 0.75
+# Point sources for the backtest split (spec D25); bonus is the total minus these.
+SOURCES = (
+    "appearance", "goals", "assists", "clean_sheets", "conceded_saves", "defcon", "cards_other"
+)
 
 
 @dataclass
@@ -57,7 +61,8 @@ def _allocate(weights: np.ndarray, events: np.ndarray, rng) -> np.ndarray:
 
 
 def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, rng, sims, bps_noise=BPS_NOISE):
-    """Points and BPS arrays for one team's players in one fixture."""
+    """Points and BPS arrays for one team's players in one fixture, plus each player's mean
+    points by source (spec D25)."""
     profiles, available = side
     n = len(profiles)
     mins = np.array([_minutes(p, a, rng, sims) for p, a in zip(profiles, available)]).reshape(n, sims)
@@ -86,17 +91,25 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     yellow = rng.random((n, sims)) < rate("yellows") * frac
 
     by_pos = lambda table: np.vectorize(table.get)(pos)
-    points = np.where(mins >= LONG_PLAY_MINUTES, scoring.long_play, np.where(played, scoring.short_play, 0))
-    points = points + goals * by_pos(scoring.goal) + assists * scoring.assist
-    points = points + clean * by_pos(scoring.clean_sheet)
-    points = points + (conceded_on_pitch // GOALS_PER_CONCEDED_POINT) * by_pos(scoring.conceded)
-    points = points + (saves // SAVES_PER_POINT) * scoring.save
-    points = points + defcon_hit * by_pos(scoring.defcon) - yellow
+    parts = {
+        "appearance": np.where(
+            mins >= LONG_PLAY_MINUTES, scoring.long_play, np.where(played, scoring.short_play, 0)
+        ),
+        "goals": goals * by_pos(scoring.goal),
+        "assists": assists * scoring.assist,
+        "clean_sheets": clean * by_pos(scoring.clean_sheet),
+        "conceded_saves": (conceded_on_pitch // GOALS_PER_CONCEDED_POINT) * by_pos(scoring.conceded)
+        + (saves // SAVES_PER_POINT) * scoring.save,
+        "defcon": defcon_hit * by_pos(scoring.defcon),
+        "cards_other": -yellow.astype(float),
+    }
+    points = sum(parts[key] for key in SOURCES)
     bps = rate("bps_base") * frac + goals * by_pos(BPS_GOAL) + assists * BPS_ASSIST
     bps = bps + clean * by_pos(BPS_CLEAN_SHEET) + saves * BPS_SAVE
     bps = bps + conceded_on_pitch * by_pos(BPS_CONCEDED) + rng.normal(0, bps_noise, (n, sims))
     bps = np.where(played, bps, -np.inf)
-    return points.astype(float), bps
+    means = {key: parts[key].mean(axis=1) for key in SOURCES}
+    return points.astype(float), bps, means
 
 
 def league_assist_rate(ctx: Context) -> float:
@@ -119,8 +132,12 @@ def add_bonus(points_list, bps_list):
     return points
 
 
-def simulate_gameweek(ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims, bps_noise=BPS_NOISE):
-    """player id -> points samples for this gameweek (players without a game get zeros)."""
+def simulate_gameweek(
+    ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims,
+    bps_noise=BPS_NOISE, sources=None,
+):
+    """player id -> points samples for this gameweek (players without a game get zeros).
+    If `sources` is a dict, it is filled with player id -> mean points by source."""
     league = (float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx))
     samples = {}
     for fixture in ctx.fixtures_in(gw):
@@ -129,7 +146,7 @@ def simulate_gameweek(ctx, gw, profiles, avail, ratings: TeamRatings, scoring, r
             fixture.away: ratings.expected_goals(fixture.away, fixture.home, False),
         }
         goals = {team: rng.poisson(lam[team], sims) for team in lam}
-        points_list, bps_list, ids = [], [], []
+        points_list, bps_list, ids, means_list = [], [], [], []
         for team, opp in ((fixture.home, fixture.away), (fixture.away, fixture.home)):
             squad = [
                 p
@@ -140,16 +157,27 @@ def simulate_gameweek(ctx, gw, profiles, avail, ratings: TeamRatings, scoring, r
             if not squad:
                 continue
             side = (squad, [avail[p.player.id][gw] for p in squad])
-            pts, bps = simulate_side(
+            pts, bps, means = simulate_side(
                 side, goals[team], goals[opp], lam[opp], league, scoring, rng, sims, bps_noise
             )
             points_list.append(pts)
+            means_list.append(means)
             bps_list.append(bps)
             ids += [p.player.id for p in squad]
         if not ids:
             continue
-        for pid, row in zip(ids, add_bonus(points_list, bps_list)):
+        before_bonus = np.vstack(points_list)
+        with_bonus = add_bonus(points_list, bps_list)
+        for pid, row in zip(ids, with_bonus):
             samples[pid] = samples.get(pid, 0) + row
+        if sources is not None:
+            means = {key: np.concatenate([m[key] for m in means_list]) for key in SOURCES}
+            bonus = (with_bonus - before_bonus).mean(axis=1)
+            for i, pid in enumerate(ids):
+                acc = sources.setdefault(pid, dict.fromkeys((*SOURCES, "bonus"), 0.0))
+                for key in SOURCES:
+                    acc[key] += float(means[key][i])
+                acc["bonus"] += float(bonus[i])
     return samples
 
 

@@ -6,6 +6,23 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after part 2 (27 Nov 2026)
+
+Part 2 is built, not yet committed. Amendment **A4** (approved) holds the evidence: findings F8–F14 and decisions D25–D26.
+
+| Item | Value |
+|---|---|
+| D20 result | The top-30 xGI attackers aren't under-rated (−0.20 ± 0.29 pts a game). The "+3 pts" came from filtering on 60+ minutes and from choosing the three names after the fact. |
+| Real problem | Midfielders were over-spread (slope 0.72). Bounding tests put most of it in the minutes model: p_start was a raw frequency stuck at 0 or 1. |
+| Fix (D26) | p_start is shrunk towards the position's start rate with `start_prior` = 0.5 pseudo-games. A player with no starts takes the position's 60+ chance and start minutes. |
+| Backtest, seed 12 | MID slope 0.72 → 0.90, DEF 0.87 → 1.06, FWD 0.91 → 1.16. GW8–11 correlation +0.0016 ± 0.0022, MAE −0.0166 ± 0.0039. All weeks: correlation 0.400 → 0.398, MAE 1.863 → 1.855. |
+| Kept (D25) | `docs/backtest-results.md` now has points by source (group, other MID/FWD, everyone) and the slope by position. |
+| Tests | 15 pass (4 new: start shrinkage, start base rates, actual sources reconcile, predicted sources sum to the projection). |
+| Logged, not fixed | Team ratings are over-spread (F13). FWD FPL assists come out at about half of actual (F14). DEF and FWD now overshoot. Midfielders predicted 5+ are still about 1.4 over (17 games). |
+| Committed | `68783db` (part 2). |
+| Plan rerun (27 Nov, 16:46 IST) | Done with D26. The totals are about 19 pts lower: nailed starters now have a 0.9 start chance, which partly counts injury risk twice with live flags on. The model's 2-change pick became Raya → Tzolakis + Vuskovic → Hill. Scored head to head, Joshua's pair (Raya → Tzolakis + Isak → Calvert-Lewin) gets 57.9 in GW12 against 57.0, and +0.83 ± 8.08 on the same simulated matches (better in 50%). Over GW12–19 it's 345.3 against 346.0. Joshua kept his pair, with captain Groß and Bench Boost in GW13. GW12 XI set to the model's 5-3-2 (Gabriel and Wirtz start; Rogers and Evanilson benched, +1.42 ± 7.59), vice-captain Calvert-Lewin. |
+| Next | Part 3 (D21–D24) in a new session. |
+
 ## Update after part 1 (27 Nov 2026)
 
 Part 1 is done and committed (the commit after `58e054a`). **Part 2 starts in a new session.** Spec amendments A1–A3 are approved, so part 2 follows **D20** and part 3 follows **D21–D24**. Don't re-ask those choices.
@@ -103,3 +120,4 @@ Isak, Wirtz and Evanilson came in about 3 pts per game under their actual scores
 | A1 | 27 Nov 2026 | Part 1 backtest and tuning: D16–D19 in the spec; D3, D11, D15 revised | approved (27 Nov 2026) |
 | A2 | 27 Nov 2026 | Part 2 attacker diagnosis: D20; the fix is chosen later (Q4) | approved (27 Nov 2026) |
 | A3 | 27 Nov 2026 | Part 3 field from 1,000 managers near Joshua's rank: D21–D24; D9, D15 revised | approved (27 Nov 2026) |
+| A4 | 27 Nov 2026 | Part 2 result: D20 group not under-rated; start-chance shrinkage (D26) and point-source split kept (D25); D4, D15, D20 revised; Q4 answered | approved (27 Nov 2026) |

@@ -19,6 +19,7 @@ from .scoring import (
     Scoring,
 )
 from .simulate import SOURCES
+from .teams import fit_ratings, match_xg
 
 FIRST_GW = 4
 POOL_LOOKBACK = 3  # pool: played in any of the 3 gameweeks before (known in advance)
@@ -29,7 +30,8 @@ GRID = {
     "minutes_half_life": (1.0, 1.5, 2.0, 3.0, 4.0),
     "team_half_life": (4.0, 6.0, 8.0, 12.0, 20.0),
     "prior_nineties": (1.0, 2.0, 4.0, 6.0, 9.0),
-    "ridge": (0.25, 0.5, 1.0, 2.0, 4.0),
+    "attack_ridge": (8.0, 16.0, 32.0, 64.0),  # replaced `ridge` (spec D30)
+    "defence_ridge": (1.0, 2.0, 4.0, 8.0),
     "xg_blend": (0.4, 0.55, 0.7, 0.85, 1.0),
     "bps_noise": (2.0, 3.0, 4.0, 6.0, 8.0),
 }
@@ -136,6 +138,67 @@ def week_rows(raw: dict, gw: int, settings: Settings) -> list:
     return rows
 
 
+@dataclass
+class TeamRow:
+    """One side of one fixture: goals predicted from ratings fitted before the week (D30)."""
+    gw: int
+    team: int
+    opponent: int
+    home: bool
+    predicted: float
+    attack: float  # the team's attack rating (log scale)
+    defence: float  # the opponent's defence rating (log scale)
+    home_term: float
+    xg: float
+    goals: int
+
+
+def team_week_rows(raw: dict, gw: int, settings: Settings, full=None) -> list:
+    ctx = build_context(raw, as_of_gw=gw)
+    r = fit_ratings(
+        ctx, settings.team_half_life, settings.ridge, settings.xg_blend,
+        settings.attack_ridge, settings.defence_ridge,
+    )
+    full = full or build_context(raw)  # only to score the week afterwards
+    xg = match_xg(full)
+    rows = []
+    for f in full.fixtures_in(gw):
+        if not f.finished:
+            continue
+        sides = ((f.home, f.away, True, f.home_goals), (f.away, f.home, False, f.away_goals))
+        for team, opp, home, goals in sides:
+            rows.append(TeamRow(
+                gw=gw, team=team, opponent=opp, home=home,
+                predicted=r.expected_goals(team, opp, home),
+                attack=r.attack[team], defence=r.defence[opp], home_term=r.home if home else 0.0,
+                xg=xg.get((f.id, team), 0.0), goals=goals or 0,
+            ))
+    return rows
+
+
+def run_teams(raw: dict, gws: list, settings: Settings) -> list:
+    full = build_context(raw)
+    return [row for gw in gws for row in team_week_rows(raw, gw, settings, full)]
+
+
+def team_slopes(rows: list) -> dict:
+    """Slope of actual on predicted team goals (1 = calibrated, below 1 = too spread out), and
+    per rating part: log(xG) regressed on attack, -defence and home (1 = right size)."""
+    pred = np.array([r.predicted for r in rows])
+    xg = np.array([r.xg for r in rows])
+    goals = np.array([r.goals for r in rows])
+    X = np.column_stack([np.ones(len(rows)), [r.attack for r in rows], [-r.defence for r in rows],
+                         [r.home_term for r in rows]])
+    parts = np.linalg.lstsq(X, np.log(np.maximum(xg, 0.05)), rcond=None)[0]
+    return {
+        "xg": float(np.polyfit(pred, xg, 1)[0]),
+        "goals": float(np.polyfit(pred, goals, 1)[0]),
+        "attack": float(parts[1]),
+        "defence": float(parts[2]),
+        "home": float(parts[3]),
+    }
+
+
 def run(raw: dict, gws: list, settings: Settings) -> list:
     return [row for gw in gws for row in week_rows(raw, gw, settings)]
 
@@ -235,6 +298,66 @@ def tune(raw: dict, gws: list, base: Settings, grid: dict = GRID, log=print) -> 
     return verdicts
 
 
+# ---- comparing settings (spec A5 bar) ---------------------------------------------
+
+
+def _assist_ratio(rows: list, position: int) -> float:
+    group = [r for r in rows if r.position == position]
+    pred = sum(r.pred_sources.get("assists", 0.0) for r in group)
+    act = sum(r.act_sources.get("assists", 0.0) for r in group)
+    return pred / act if act else float("nan")
+
+
+def _bar_measures(rows: list, team_rows: list) -> dict:
+    p = pool(rows)
+    m = metrics(p, "model")
+    return {
+        "corr": m.corr,
+        "mae": m.mae,
+        "slope": {name: slope([r for r in p if r.position == pos]) for pos, name in POSITIONS.items()},
+        "team_slope": team_slopes(team_rows)["xg"] if team_rows else float("nan"),
+        "assists": {name: _assist_ratio(p, pos) for pos, name in POSITIONS.items() if pos > 1},
+    }
+
+
+def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1)) -> dict:
+    """Changed settings against `base`, on each seed: the A5 bar measures (spec D30, D31).
+
+    corr_change / mae_change: per seed, mean and standard error over the last CHECK_WEEKS weeks
+    of (changed − base). Other measures are for the changed settings, averaged over seeds."""
+    checks = gws[-CHECK_WEEKS:]
+    per_seed = []
+    for seed in seeds:
+        before = run(raw, gws, replace(base, seed=seed))
+        changed_settings = replace(base, seed=seed, **changes)
+        after = run(raw, gws, changed_settings)
+        wb, wa = by_week(before), by_week(after)
+        corr_d = [wa[c].corr - wb[c].corr for c in checks]
+        mae_d = [wa[c].mae - wb[c].mae for c in checks]
+        measures = _bar_measures(after, run_teams(raw, gws, changed_settings))
+        measures["corr_change"] = (mean(corr_d), _se(corr_d))
+        measures["mae_change"] = (mean(mae_d), _se(mae_d))
+        per_seed.append(measures)
+    out = dict(per_seed[0])
+    out["seeds"] = per_seed
+    return out
+
+
+def format_comparison(changes: dict, out: dict) -> str:
+    lines = [f"Settings changed: {changes or 'none'}"]
+    for seed_out in out["seeds"]:
+        c, cs = seed_out["corr_change"]
+        m, ms = seed_out["mae_change"]
+        slopes = " ".join(f"{k} {v:.2f}" for k, v in seed_out["slope"].items())
+        assists = " ".join(f"{k} {v:.2f}" for k, v in seed_out["assists"].items())
+        lines.append(
+            f"  corr {seed_out['corr']:.4f} MAE {seed_out['mae']:.4f} | check weeks: corr {c:+.4f} ± {cs:.4f}, "
+            f"MAE {m:+.4f} ± {ms:.4f} | slopes {slopes} | team xG slope {seed_out['team_slope']:.2f} "
+            f"| assists predicted/actual {assists}"
+        )
+    return "\n".join(lines)
+
+
 # ---- report -------------------------------------------------------------------------
 
 
@@ -311,7 +434,39 @@ def _slope_table(rows: list) -> list:
     return lines
 
 
-def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: list = None) -> str:
+def _team_section(team_rows: list) -> list:
+    sl = team_slopes(team_rows)
+    lines = [
+        "## Team goals calibration (spec D30)",
+        "",
+        f"Each side of each fixture, {len(team_rows)} in all, with ratings fitted only on matches before "
+        "the week. Slope of actual on predicted goals: 1 is calibrated; below 1 means the ratings "
+        "are too spread out.",
+        "",
+        "| Measure | Slope |",
+        "|---|---|",
+        f"| Team xG on predicted goals | {sl['xg']:.2f} |",
+        f"| Team goals on predicted goals | {sl['goals']:.2f} |",
+        f"| log xG on the attack rating | {sl['attack']:.2f} |",
+        f"| log xG on the opponent's defence rating | {sl['defence']:.2f} |",
+        f"| log xG on home advantage | {sl['home']:.2f} |",
+        "",
+        "| Predicted goals | Sides | Mean predicted | Mean xG | Mean goals |",
+        "|---|---|---|---|---|",
+    ]
+    for lo, hi in ((0, 1.0), (1.0, 1.4), (1.4, 1.8), (1.8, 99)):
+        band = [r for r in team_rows if lo <= r.predicted < hi]
+        if band:
+            label = f"{lo:.1f}+" if hi == 99 else f"{lo:.1f}–{hi:.1f}"
+            lines.append(
+                f"| {label} | {len(band)} | {mean(r.predicted for r in band):.2f} "
+                f"| {mean(r.xg for r in band):.2f} | {mean(r.goals for r in band):.2f} |"
+            )
+    return lines
+
+
+def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: list = None,
+           team_rows: list = None) -> str:
     gws = sorted({r.gw for r in rows})
     p = pool(rows)
     out = [
@@ -375,6 +530,7 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
             ("Everyone", p),
         ]),
         "",
+        *(_team_section(team_rows) + [""] if team_rows else []),
         "## Settings used",
         "",
         "| Setting | Value |",

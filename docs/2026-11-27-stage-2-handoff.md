@@ -6,6 +6,22 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after A5 (30 Nov 2026)
+
+A5 (approved 30 Nov) is built, verified and committed (the commit after `4855a7a`). Details and numbers are in the spec, A5.
+
+| Item | Value |
+|---|---|
+| Planner | Plans normal weeks from Joshua's real state: free transfers (rule checked on his whole season), bank, chips left. Bench Boost and Free Hit are chosen in the plan. The Free Hit week is found by solving each option. 8-week rolling horizon. `--wildcard` for wildcard weeks. GW13 run: 1 min 20 s, every solve exact. |
+| F13 team ratings | Attack ridge 32, defence ridge 4. Team xG slope 0.34 → 0.75. |
+| F14 forward assists | Position factor on assist weights. Forwards 0.50 → 1.05 of actual assists. |
+| Overall | GW8–11 correlation +0.005 to +0.006 (± 0.004) over A4; all weeks 0.398 → 0.395. |
+| Tools | `fpl compare --set name=value` (bar measures on 2 seeds); team goals calibration section in `backtest-results.md`. |
+| Open | GKP (1.35) and DEF (1.15) slopes overshoot. GW12 isn't final in the 30 Nov data, so model comparisons use the 27 Nov data. |
+| GW13 (deadline 2 Dec 00:00 IST) | Plan on 30 Nov data: Bench Boost GW14, Free Hit GW15 (+3.1 over no Free Hit). This week's transfer is a tie: Vuskovic → Hill (326.9, captain Rogers) and Ødegaard → Barnes (327.0, captain Barnes) are within the solver's tolerance; rolling is 326.4. Joshua is waiting for Vuskovic news (75%, ankle); rerun with `--refresh` before deciding. |
+| Wildcard path | `--wildcard` checked on 30 Nov data: 7 scenarios in 4.5 min, all exact. |
+| Next | Part 3 (D21–D24). |
+
 ## Update after part 2 (27 Nov 2026)
 
 Part 2 is built, not yet committed. Amendment **A4** (approved) holds the evidence: findings F8–F14 and decisions D25–D26.
@@ -121,3 +137,4 @@ Isak, Wirtz and Evanilson came in about 3 pts per game under their actual scores
 | A2 | 27 Nov 2026 | Part 2 attacker diagnosis: D20; the fix is chosen later (Q4) | approved (27 Nov 2026) |
 | A3 | 27 Nov 2026 | Part 3 field from 1,000 managers near Joshua's rank: D21–D24; D9, D15 revised | approved (27 Nov 2026) |
 | A4 | 27 Nov 2026 | Part 2 result: D20 group not under-rated; start-chance shrinkage (D26) and point-source split kept (D25); D4, D15, D20 revised; Q4 answered | approved (27 Nov 2026) |
+| A5 | 30 Nov 2026 | Normal-week planner (D27–D29), team ratings F13 (D30), forward assists F14 (D31), order D32; D10, D15 revised | approved (30 Nov 2026) |

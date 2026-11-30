@@ -20,8 +20,11 @@ class Settings:
     prior_nineties: float = PRIOR_NINETIES
     start_prior: float = START_PRIOR  # spec D26; not in the D18 grid
     ridge: float = teams.RIDGE
+    attack_ridge: float = teams.ATTACK_RIDGE  # spec D30; None = ridge
+    defence_ridge: float = teams.DEFENCE_RIDGE
     xg_blend: float = teams.XG_BLEND
     bps_noise: float = simulate.BPS_NOISE
+    assist_position_factor: float = 1.0  # spec D31 (30 Nov 2026): 0 off, 1 full position factor
     sims: int = 10_000
     seed: int = 12
 
@@ -46,7 +49,10 @@ def project(
     """use_flags=False ignores today's injury flags (the backtest must not see them)."""
     rng = np.random.default_rng(settings.seed)
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
-    ratings = fit_ratings(ctx, settings.team_half_life, settings.ridge, settings.xg_blend)
+    ratings = fit_ratings(
+        ctx, settings.team_half_life, settings.ridge, settings.xg_blend,
+        settings.attack_ridge, settings.defence_ridge,
+    )
     profiles = build_profiles(
         ctx,
         settings.rate_half_life,
@@ -66,6 +72,7 @@ def project(
         samples = simulate_gameweek(
             ctx, gw, profiles, avail, ratings, scoring, rng, settings.sims, settings.bps_noise,
             sources=by_source,
+            assist_strength=settings.assist_position_factor,
         )
         for pid, sample in samples.items():
             summaries[pid, gw] = summarise(sample)

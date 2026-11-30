@@ -60,6 +60,29 @@ def _allocate(weights: np.ndarray, events: np.ndarray, rng) -> np.ndarray:
     return counts[:-1]
 
 
+@dataclass
+class League:
+    avg_goals: float
+    assist_rate: float  # FPL assists per goal
+    assist_factor: dict = None  # position -> multiplier on assist weights (spec D31)
+
+
+def assist_position_factor(ctx: Context) -> dict:
+    """FPL assists per xA by position, relative to all positions, before the cutoff (D31).
+    Forwards earn about 3x the FPL assists their xA implies (F14), so xA shares alone give
+    them about half their assists."""
+    assists, xa = {}, {}
+    for p in ctx.players.values():
+        for row in p.history:
+            assists[p.position] = assists.get(p.position, 0) + row["assists"]
+            xa[p.position] = xa.get(p.position, 0.0) + float(row["expected_assists"])
+    total = sum(assists.values()) / max(sum(xa.values()), 1e-6)
+    return {
+        pos: (assists.get(pos, 0) / xa[pos] / total) if xa.get(pos, 0) > 1 and total > 0 else 1.0
+        for pos in (1, 2, 3, 4)
+    }
+
+
 def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, rng, sims, bps_noise=BPS_NOISE):
     """Points and BPS arrays for one team's players in one fixture, plus each player's mean
     points by source (spec D25)."""
@@ -68,6 +91,15 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     mins = np.array([_minutes(p, a, rng, sims) for p, a in zip(profiles, available)]).reshape(n, sims)
     frac = mins / FULL_GAME
     played = mins > 0
+
+    pos = np.array([p.player.position for p in profiles]).reshape(n, 1)
+
+    def assist_shares():
+        """xA shares scaled by the position's FPL-assists-per-xA factor (spec D31)."""
+        base = np.array([p.rates["assist_share"] for p in profiles]).reshape(n, 1)
+        factor = np.vectorize(league.assist_factor.get)(pos, 1.0) if league.assist_factor else 1.0
+        w = base * factor * frac
+        return np.vstack([w, np.full((1, sims), OTHER_SHARE_FLOOR)])
 
     def shares(key, absolute):
         w = np.array([p.rates[key] for p in profiles]).reshape(n, 1) * frac
@@ -79,11 +111,10 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     # Goal shares are absolute (they sum to about 1 across a side). FPL gives far more
     # assists than xA implies, so assist shares only rank who gets the assist.
     goals = _allocate(shares("goal_share", True), goals_for, rng)
-    avg_goals, assist_rate = league
+    avg_goals, assist_rate = league.avg_goals, league.assist_rate
     assist_events = rng.binomial(goals_for, assist_rate)
-    assists = _allocate(shares("assist_share", False), assist_events, rng)
+    assists = _allocate(assist_shares(), assist_events, rng)
     conceded_on_pitch = rng.binomial(goals_against[None, :].repeat(n, 0), np.clip(frac, 0, 1))
-    pos = np.array([p.player.position for p in profiles]).reshape(n, 1)
     clean = (mins >= LONG_PLAY_MINUTES) & (goals_against[None, :] == 0)
     rate = lambda key: np.array([p.rates[key] for p in profiles]).reshape(n, 1)
     saves = rng.poisson(rate("saves") * frac * lam_against / avg_goals) * (pos == 1)
@@ -134,11 +165,15 @@ def add_bonus(points_list, bps_list):
 
 def simulate_gameweek(
     ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims,
-    bps_noise=BPS_NOISE, sources=None,
+    bps_noise=BPS_NOISE, sources=None, assist_strength=1.0,
 ):
     """player id -> points samples for this gameweek (players without a game get zeros).
     If `sources` is a dict, it is filled with player id -> mean points by source."""
-    league = (float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx))
+    factor = (
+        {pos: f**assist_strength for pos, f in assist_position_factor(ctx).items()}
+        if assist_strength else None
+    )
+    league = League(float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx), factor)
     samples = {}
     for fixture in ctx.fixtures_in(gw):
         lam = {

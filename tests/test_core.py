@@ -202,7 +202,8 @@ def _toy_season(rounds=6, next_gw=7):
                     "expected_assists": "0.1", "defensive_contribution": 8, "saves": 3 * (position == 1),
                     "bps": 15, "yellow_cards": 0, "goals_scored": 0, "assists": 0,
                     "clean_sheets": 0, "goals_conceded": 1, "value": 45 + 5 * position + f["event"],
-                    "total_points": 2, "selected": 1000,
+                    "total_points": 2, "selected": 1000, "bonus": 0, "red_cards": 0,
+                    "own_goals": 0, "penalties_missed": 0, "penalties_saved": 0,
                 })
             histories[pid] = rows
     bootstrap = dict(BOOTSTRAP)
@@ -341,3 +342,219 @@ def test_predicted_sources_add_up_to_the_projection():
     for key, parts in proj.sources.items():
         assert abs(sum(parts.values()) - proj.summaries[key].mean) < 1e-9
         assert parts["bonus"] >= 0
+
+
+# ---- A5: team state and the normal-week planner (D27-D29) ----------------------------
+
+
+def _history(rows):
+    """rows: (event, transfers, cost) -> entry history 'current' rows."""
+    return [{"event": e, "event_transfers": t, "event_transfers_cost": c, "bank": 0} for e, t, c in rows]
+
+
+def test_free_transfers_follow_the_season_history():
+    """Spec F15/D27: +1 a week, at most 5, hits for the rest; a chip keeps what was held."""
+    from fpl.state import free_transfers
+
+    season = _history([
+        (1, 0, 0), (2, 0, 0), (3, 2, 0), (4, 2, 4), (5, 1, 0), (6, 1, 0), (7, 1, 0),
+        (8, 1, 0), (9, 1, 0), (10, 1, 0), (11, 2, 4), (12, 0, 0),
+    ])
+    chips = [{"name": "3xc", "event": 3}, {"name": "wildcard", "event": 12}]
+    assert free_transfers(season, chips, next_gw=3) == 2  # GW2 rolled
+    assert free_transfers(season, chips, next_gw=5) == 1  # GW4: 2 moves, one paid
+    assert free_transfers(season, chips, next_gw=13) == 1  # matches Joshua's Transfers page
+
+    banked = _history([(1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0)])
+    assert free_transfers(banked, [], next_gw=6) == 5  # capped at 5
+    assert free_transfers(banked, [{"name": "freehit", "event": 4}], next_gw=5) == 3  # held, no +1
+    assert free_transfers(banked, [{"name": "freehit", "event": 4}], next_gw=6) == 4
+
+
+def test_chips_left_respect_windows_and_use():
+    from fpl.state import chips_kept, chips_left
+
+    windows = [
+        {"name": "wildcard", "start_event": 2, "stop_event": 19},
+        {"name": "freehit", "start_event": 2, "stop_event": 19},
+        {"name": "bboost", "start_event": 1, "stop_event": 19},
+        {"name": "3xc", "start_event": 1, "stop_event": 19},
+        {"name": "bboost", "start_event": 20, "stop_event": 38},
+        {"name": "freehit", "start_event": 20, "stop_event": 38},
+    ]
+    used = [{"name": "3xc", "event": 3}, {"name": "wildcard", "event": 12}]
+    left = chips_left(windows, used, gws=list(range(13, 21)))
+    # second-half chips run past the horizon (GW20-38), so they're kept, not planned (D28)
+    assert left == {"bboost": [set(range(13, 20))], "freehit": [set(range(13, 20))]}
+    assert chips_kept(windows, used, gws=list(range(13, 21))) == ["bboost", "freehit"]
+
+
+def _toy_normal(gws, start_ev=1.0, others_ev=None):
+    """15 owned players plus 15 better spares; ev per (pid, gw)."""
+    players, ev, cost, pid = [], {}, {}, 0
+    owned = []
+    for group in ("owned", "spare"):
+        for position, count in SQUAD.items():
+            for i in range(count):
+                pid += 1
+                players.append(make_player(pid, position, team=pid, price=5.0))
+                cost[pid] = 5.0
+                for gw in gws:
+                    if group == "owned":
+                        ev[pid, gw] = start_ev
+                    else:
+                        ev[pid, gw] = (others_ev or {}).get(gw, 0.5)
+                if group == "owned":
+                    owned.append(pid)
+    return players, ev, cost, tuple(owned)
+
+
+def test_first_week_uses_free_transfers_and_charges_hits():
+    gws = [13, 14]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=1.0, others_ev={13: 9.0, 14: 9.0})
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0,
+                      start_squad=owned, free_transfers=1, chip_windows={})
+    plan = solve(problem)
+    outs, ins = plan.transfers[13]
+    assert len(ins) == len(outs) >= 2  # gains of ~8 a week beat a 4-point hit
+    assert plan.hits[13] == len(ins) - 1  # one was free
+    roll = solve(Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0,
+                         start_squad=owned, free_transfers=1, chip_windows={}, no_moves=(13,)))
+    assert roll.transfers[13] == ([], []) and roll.hits[13] == 0
+
+
+def test_free_hit_squad_reverts_and_never_shares_a_week_with_bench_boost():
+    gws = [13, 14, 15]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=2.0, others_ev={13: 9.0, 14: 0.1, 15: 0.1})
+    windows = {"freehit": [set(gws)], "bboost": [set(gws)]}
+    plan = solve(Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0,
+                         start_squad=owned, free_transfers=1, chip_windows=windows))
+    assert plan.free_hit_gw == 13
+    assert set(plan.scoring_squads[13]).isdisjoint(owned)  # a whole new team for one week
+    assert sorted(plan.squads[13]) == sorted(owned)  # the real squad is untouched
+    assert sorted(plan.squads[14]) == sorted(owned) and plan.transfers[13] == ([], [])
+    assert plan.bench_boost_gw in (14, 15)
+    forced = solve(Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0,
+                           start_squad=owned, free_transfers=1, chip_windows=windows,
+                           force_chips={13: "bboost"}))
+    assert forced.bench_boost_gw == 13 and forced.free_hit_gw != 13
+
+
+def test_chips_stay_inside_their_windows():
+    gws = [18, 19, 20]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=2.0, others_ev={18: 0.1, 19: 0.1, 20: 0.1})
+    plan = solve(Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                         free_transfers=1, chip_windows={"bboost": [{20}], "freehit": []}))
+    assert plan.bench_boost_gw == 20 and plan.free_hit_gw is None
+
+
+def test_team_rows_score_ratings_fitted_before_each_week():
+    """Spec D30: team-goal calibration rows use ratings from data before the week only."""
+    import copy
+
+    from fpl.backtest import team_week_rows
+    from fpl.projection import Settings
+
+    raw = _toy_season()
+    rows = team_week_rows(raw, 5, Settings())
+    assert len(rows) == 4  # 2 fixtures, 2 sides
+    assert all(r.predicted > 0 and r.gw == 5 for r in rows)
+    later = copy.deepcopy(raw)
+    for f in later["fixtures"]:
+        if f["event"] >= 5:
+            f.update(team_h_score=9, team_a_score=9)
+    again = team_week_rows(later, 5, Settings())
+    assert [r.predicted for r in rows] == [r.predicted for r in again]
+    assert [r.goals for r in again] == [9, 9, 9, 9]
+
+
+def test_roll_means_no_transfers_and_no_chip_and_plans_report_optimality():
+    gws = [13, 14]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=2.0, others_ev={13: 9.0, 14: 0.1})
+    windows = {"freehit": [set(gws)], "bboost": [set(gws)]}
+    roll = solve(Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                         free_transfers=1, chip_windows=windows, no_moves=(13,), no_chips=(13,)))
+    assert roll.chip(13) == "" and roll.transfers[13] == ([], [])
+    assert roll.optimal
+
+
+def test_free_hit_week_is_found_by_trying_each_week():
+    """Spec D28 (revised): one solve per Free Hit week, keep the best."""
+    from fpl.optimise import solve_best_free_hit
+
+    gws = [13, 14, 15]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=2.0, others_ev={13: 0.1, 14: 9.0, 15: 3.0})
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                      free_transfers=1, chip_windows={"freehit": [set(gws)], "bboost": []})
+    plan, options = solve_best_free_hit(problem, workers=1)
+    assert plan.free_hit_gw == 14
+    assert set(options) == {None, 13, 14, 15}
+    assert options[14] == max(options.values()) == plan.objective
+
+
+def test_separate_attack_and_defence_ridges_shrink_each_side():
+    """Spec D30 candidates: a bigger ridge on one side pulls only that side towards average."""
+    from fpl.data import build_context
+    from fpl.teams import fit_ratings
+
+    ctx = build_context(_toy_season(), as_of_gw=7)
+    base = fit_ratings(ctx, 8.0, 1.0, 0.7)
+    attack_shrunk = fit_ratings(ctx, 8.0, 1.0, 0.7, attack_ridge=50.0)
+    spread = lambda d: max(d.values()) - min(d.values())
+    assert spread(attack_shrunk.attack) < spread(base.attack) / 2
+    assert abs(spread(attack_shrunk.defence) - spread(base.defence)) < spread(base.defence) / 2
+
+
+def test_compare_reports_the_a5_bar_measures():
+    from fpl.backtest import compare_settings
+    from fpl.projection import Settings
+
+    out = compare_settings(_toy_season(), [5, 6], Settings(sims=500), {"attack_ridge": 8.0}, seeds=(12,))
+    assert {"corr", "mae", "corr_change", "mae_change", "slope", "team_slope", "assists"} <= set(out)
+
+
+def test_assist_position_factor_uses_only_data_before_the_cutoff():
+    """Spec D31 candidate C1: FPL assists per xA by position, relative to all positions."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.simulate import assist_position_factor
+
+    raw = copy.deepcopy(_toy_season())
+    for pid, rows in raw["histories"].items():
+        for row in rows:
+            row["assists"] = 1 if (pid - 1) % 4 == 3 and row["round"] < 5 else 0  # only forwards
+            if row["round"] >= 5:
+                row["assists"] = 5  # later rows must not count
+    factor = assist_position_factor(build_context(raw, as_of_gw=5))
+    assert factor[4] > factor[3] and factor[4] > factor[2]
+
+
+def test_assist_factor_moves_assists_towards_forwards():
+    """Spec D31: with the position factor, forwards get a bigger share of assists."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.projection import Settings, project
+
+    raw = copy.deepcopy(_toy_season())
+    for pid, rows in raw["histories"].items():
+        for row in rows:
+            row["assists"] = 1 if (pid - 1) % 4 == 3 else 0  # forwards out-earn their xA
+    ctx = build_context(raw, as_of_gw=5)
+    fwd = [pid for pid, p in ctx.players.items() if p.position == 4]
+    assists = lambda proj: sum(proj.sources[pid, 5]["assists"] for pid in fwd)
+    off = project(ctx, [5], Settings(sims=4000, assist_position_factor=0.0), use_flags=False)
+    on = project(ctx, [5], Settings(sims=4000), use_flags=False)
+    assert assists(on) > 1.5 * assists(off)
+
+
+def test_free_hit_search_skips_the_wildcard_week():
+    """No other chip in a wildcard week, so the Free Hit search mustn't force one there."""
+    from fpl.optimise import free_hit_options, solve_best_free_hit
+
+    gws = [12, 13]
+    problem = _toy_problem(gws, chip_windows={"freehit": [set(gws)], "bboost": [set(gws)]})
+    assert free_hit_options(problem) == [None, 13]
+    plan, _ = solve_best_free_hit(problem, workers=1)
+    assert 12 not in plan.free_hit_gws + plan.bench_boost_gws

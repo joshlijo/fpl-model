@@ -19,32 +19,36 @@ Create `config.local.json` (git-ignored):
 }
 ```
 
-- `draft`: the 15 player IDs of the squad you want compared (e.g. your wildcard draft).
+- `draft`: the 15 player IDs of a wildcard draft to compare (only used with `--wildcard`).
 - `overrides`: player ID → gameweek → chance of being available (0 to 1), for team news the API hasn't caught up with.
+- `state` (optional): corrections to the team state read from the API, e.g. `{"free_transfers": 2}` after a one-off top-up, or `{"chips": {"bboost": [[13, 19]], "freehit": []}}`. Free transfers, bank, chips and selling prices otherwise come from your FPL history.
 
 ## Run
 
 | What | Command |
 |---|---|
-| Plan (writes `reports/gw<N>-plan.md`) | `.venv/bin/python -W ignore -m fpl plan` |
+| Plan the next 8 gameweeks from your current squad (writes `reports/gw<N>-plan.md`, about 1.5 min) | `.venv/bin/python -W ignore -m fpl plan` |
+| Plan a wildcard week (free squad, compared with `draft`) | `.venv/bin/python -W ignore -m fpl plan --wildcard` |
 | Plan with fresh data | `.venv/bin/python -W ignore -m fpl plan --refresh` |
 | Backtest GW4 to the latest finished week (writes `docs/backtest-results.md`, about 5 s) | `.venv/bin/python -W ignore -m fpl backtest` |
 | Backtest and tune settings (about 3 min) | `.venv/bin/python -W ignore -m fpl backtest --tune` |
+| Compare changed settings with the defaults (correlation, MAE, slopes, team goals, assists; 2 seeds) | `.venv/bin/python -W ignore -m fpl compare --set attack_ridge=16` |
 | Reuse an older API cache | add `--day YYYY-MM-DD` |
 | Tests | `.venv/bin/python -m pytest -q` |
 
-A full plan takes about 10 minutes, mostly in the optimiser (seven squad scenarios over eight gameweeks).
+The plan tries each Free Hit week as a separate solve and runs them in parallel; a normal-week plan takes about 1.5 minutes on 10 cores. Chips are planned only when their window ends inside the 8-week horizon.
 
 ## How it works
 
 | Step | File |
 |---|---|
 | Fetch and cache the API | `fpl/api.py` |
-| Team attack and defence ratings from match xG | `fpl/teams.py` |
+| Team attack and defence ratings from match xG (attack pulled harder towards average) | `fpl/teams.py` |
 | Player rates (form-weighted, pulled towards a price/position prior) and minutes (start chance shrunk towards the position's rate) | `fpl/players.py` |
 | Injury and suspension flags per gameweek | `fpl/availability.py` |
 | Monte Carlo of every fixture, scored with FPL's rules, bonus from simulated BPS | `fpl/simulate.py` |
-| Squad, XI, captain, transfers and Bench Boost over the horizon | `fpl/optimise.py`, `fpl/planner.py` |
+| Your free transfers, bank, chips left and selling prices | `fpl/state.py` |
+| Squad, XI, captain, transfers, Bench Boost and Free Hit over the horizon | `fpl/optimise.py`, `fpl/planner.py` |
 | Points against the field | `fpl/risk.py` |
 | Tonight's price changes | `fpl/prices.py` |
 | Report | `fpl/report.py` |

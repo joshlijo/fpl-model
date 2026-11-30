@@ -40,6 +40,12 @@ def fetch_all(team_id: int, day: str = "", refresh: bool = False) -> dict:
             summary = fetch_json(f"element-summary/{element['id']}/", day, refresh)
             histories[element["id"]] = summary["history"]
     current = next(e["id"] for e in bootstrap["events"] if e["is_current"])
+    picks_current = fetch_json(f"entry/{team_id}/event/{current}/picks/", day, refresh)
+    # After a Free Hit the squad reverts to the week before it (spec D27).
+    reverted = picks_current.get("active_chip") == "freehit" and current > 1
+    picks_squad = (
+        fetch_json(f"entry/{team_id}/event/{current - 1}/picks/", day, refresh) if reverted else None
+    )
     return {
         "bootstrap": bootstrap,
         "fixtures": fixtures,
@@ -48,5 +54,6 @@ def fetch_all(team_id: int, day: str = "", refresh: bool = False) -> dict:
         "entry_history": fetch_json(f"entry/{team_id}/history/", day, refresh),
         "transfers": fetch_json(f"entry/{team_id}/transfers/", day, refresh),
         "picks_first": fetch_json(f"entry/{team_id}/event/1/picks/", day, refresh),
-        "picks_current": fetch_json(f"entry/{team_id}/event/{current}/picks/", day, refresh),
+        "picks_current": picks_current,
+        "picks_squad": picks_squad,
     }

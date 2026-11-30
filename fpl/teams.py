@@ -9,6 +9,9 @@ from .weights import recency_weight
 
 XG_BLEND = 0.7  # target = 70% xG + 30% actual goals: xG is steadier, goals keep it honest
 RIDGE = 1.0  # pulls ratings towards average; tuned 27 Nov 2026 (spec D18), was 4
+# Separate pulls (spec D30, 30 Nov 2026): attack ratings were 5x too spread out, defence 2x.
+ATTACK_RIDGE = 32.0
+DEFENCE_RIDGE = 4.0
 NEWTON_STEPS = 50
 MAX_STEP = 0.5  # damp Newton steps so early iterations cannot overflow
 
@@ -40,8 +43,15 @@ def match_xg(ctx: Context) -> dict:
 
 
 def fit_ratings(
-    ctx: Context, half_life: float, ridge: float = RIDGE, xg_blend: float = XG_BLEND
+    ctx: Context,
+    half_life: float,
+    ridge: float = RIDGE,
+    xg_blend: float = XG_BLEND,
+    attack_ridge: float = None,
+    defence_ridge: float = None,
 ) -> TeamRatings:
+    """Poisson ratings with a ridge pulling each side towards average. `attack_ridge` and
+    `defence_ridge` override `ridge` for one side (spec D30 candidates)."""
     teams = sorted(ctx.teams)
     index = {t: i for i, t in enumerate(teams)}
     n = len(teams)
@@ -67,6 +77,8 @@ def fit_ratings(
     beta[0] = np.log(max(np.average(y, weights=w), 0.1))
     penalty = np.full(2 + 2 * n, ridge)
     penalty[:2] = 0.0
+    penalty[2 : 2 + n] = ridge if attack_ridge is None else attack_ridge
+    penalty[2 + n :] = ridge if defence_ridge is None else defence_ridge
     for _ in range(NEWTON_STEPS):
         rate = np.exp(X @ beta)
         gradient = X.T @ (w * (y - rate)) - penalty * beta

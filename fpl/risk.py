@@ -29,11 +29,16 @@ def _xi_points(proj: Projection, starters: list, captain: int):
     return sum(samples.get(p, zero) for p in starters) + samples.get(captain, zero)
 
 
+def _scorers(plan, gw: int) -> list:
+    """Players whose points count this week: the XI, or all 15 under Bench Boost."""
+    return plan.scoring_squads[gw] if gw in plan.bench_boost_gws else plan.starters[gw]
+
+
 def compare(proj: Projection, plan_a, plan_b) -> Comparison:
     """First-gameweek points of plan A minus plan B, on the same simulated matches."""
     gw = proj.gws[0]
-    a = _xi_points(proj, plan_a.starters[gw], plan_a.captain[gw])
-    b = _xi_points(proj, plan_b.starters[gw], plan_b.captain[gw])
+    a = _xi_points(proj, _scorers(plan_a, gw), plan_a.captain[gw])
+    b = _xi_points(proj, _scorers(plan_b, gw), plan_b.captain[gw])
     diff = a - b
     return Comparison(float(diff.mean()), float(diff.std()), float((diff > 0).mean()))
 

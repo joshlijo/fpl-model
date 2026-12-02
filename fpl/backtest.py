@@ -427,6 +427,71 @@ def format_comparison(changes: dict, out: dict) -> str:
     return "\n".join(lines)
 
 
+# ---- the field (spec A3, D23) ------------------------------------------------------
+
+
+@dataclass
+class FieldCheck:
+    gw: int
+    managers: int
+    coverage: float  # share of actual results inside the predicted 10-90% range (target about 0.8)
+    bias: float  # mean of actual - predicted (manager minus field)
+    bias_se: float
+    width: float  # mean 10-90% range
+    autosub_gap: float  # mean of FPL points minus points as picked (auto-subs, not modelled)
+
+
+def field_check(raw: dict, gws: list, settings: Settings, field_picks: dict) -> list:
+    """D23 (with Joshua's 2 Dec choices): for each week w, predict each sampled manager's points
+    minus the field's, the field being the sample's week w-1 picks (as the planner sees it), and
+    score it against the real week-w field. Everything is scored as picked; the auto-sub gap is
+    reported beside it. Ratings and rates come only from data before w (D19)."""
+    from .field import as_picked, coverage_rows, effective_ownership, multipliers
+
+    out = []
+    for gw in gws:
+        ctx = build_context(raw, as_of_gw=gw)
+        proj = project(ctx, [gw], settings, use_flags=False)
+        actual = {}
+        for pid, rows in raw["histories"].items():
+            for h in rows:
+                if h["round"] == gw:
+                    actual[pid] = actual.get(pid, 0.0) + h["total_points"]
+        present = [p for p in field_picks[gw] if p]
+        mults = [multipliers(p) for p in present]
+        rows = coverage_rows(mults, effective_ownership(field_picks[gw - 1]), proj.samples, actual)
+        # Score against the real week-w field instead of the w-1 proxy.
+        shift = as_picked(effective_ownership(field_picks[gw - 1]), actual) - as_picked(
+            effective_ownership(field_picks[gw]), actual
+        )
+        rows = [(a + shift, m, lo, hi) for a, m, lo, hi in rows]
+        inside = [lo <= a <= hi for a, _, lo, hi in rows]
+        errors = [a - m for a, m, _, _ in rows]
+        gaps = [p["entry_history"]["points"] - as_picked(m, actual) for p, m in zip(present, mults)]
+        out.append(FieldCheck(
+            gw=gw, managers=len(rows), coverage=mean(inside), bias=mean(errors),
+            bias_se=stdev(errors) / len(errors) ** 0.5, width=mean(hi - lo for _, _, lo, hi in rows),
+            autosub_gap=mean(gaps),
+        ))
+    return out
+
+
+def format_field_check(checks: list) -> str:
+    lines = [
+        "| Week | Managers | Inside 10–90% | Bias, actual − predicted (± se) | Mean 10–90% width | Auto-sub gap |",
+        "|---|---|---|---|---|---|",
+    ]
+    for c in checks:
+        lines.append(
+            f"| GW{c.gw} | {c.managers} | {c.coverage:.1%} | {c.bias:+.2f} ± {c.bias_se:.2f} "
+            f"| {c.width:.1f} | {c.autosub_gap:+.2f} |"
+        )
+    n = sum(c.managers for c in checks)
+    cover = sum(c.coverage * c.managers for c in checks) / n
+    lines.append(f"| All | {n} | {cover:.1%} | {mean(c.bias for c in checks):+.2f} (mean of weeks) | | |")
+    return "\n".join(lines)
+
+
 # ---- report -------------------------------------------------------------------------
 
 

@@ -6,6 +6,18 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after A3 (2 Dec 2026)
+
+A6 part 1 is committed (`df8deec`). A3 (the field, D21–D24) is built and checked, not committed. Details in the spec, D21–D24.
+
+| Item | Value |
+|---|---|
+| Field | `fpl/field.py`: 1,000 managers around Joshua's rank (×0.68–1.36), cached under `data/raw/<day>/field/`. Picks are rebuilt as made: the API reports them after auto-subs. |
+| Check (D23) | `fpl field-check`: 85.3% inside the 10–90% range on GW9–12 (4,000 manager-weeks). Last week's picks under-state the field by about 1.2 a week. |
+| Risk (D24) | `fpl plan --risk R`, mean − R × variance against the field, exact in the solver. The report adds a lower-risk plan (0.02) and each plan's mean ± sd and chance against the field. `fpl plan` fetches the field (about 6 min the first time each week; `--no-field` skips it). |
+| GW13 check (information only) | Best plan +10.8 ± 16.0 against the field; lower-risk plan Vuskovic → Hill, +9.2 ± 13.0, −0.4 over 8 weeks. |
+| Next | Commit A3 when Joshua asks. Then A6 part 2 in the D46 order: D44, D40, D41, D42, D43, D39. Then part 3 (odds, Q10). |
+
 ## Update after D35 (1–2 Dec 2026)
 
 D35 is built and measured; the result and the D34 and D35 revisions are in the spec (A6: C6–C9, F26–F31, D34, D35). Not committed: A6 part 1 is one commit, made when Joshua asks.

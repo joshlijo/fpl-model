@@ -1,12 +1,13 @@
-"""python -m fpl plan [--wildcard] [--refresh] [--sims N] | backtest [--tune] [--day YYYY-MM-DD]
-   | compare --set name=value [--set ...] [--seeds 12,1] [--day YYYY-MM-DD]"""
+"""python -m fpl plan [--wildcard] [--refresh] [--sims N] [--risk R] [--no-field] | backtest [--tune] [--day YYYY-MM-DD]
+   | compare --set name=value [--set ...] [--seeds 12,1] [--day YYYY-MM-DD]
+   | field-check [--day YYYY-MM-DD]  (spec D23: the field sample's calibration on GW9 onwards)"""
 import argparse
 import json
 import pickle
 from datetime import datetime
 from pathlib import Path
 
-from . import backtest
+from . import backtest, field
 from .api import fetch_all
 from .data import build_context
 from .planner import run_normal, run_wildcard
@@ -21,7 +22,7 @@ LAST_GW = 38
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    parser.add_argument("command", choices=["plan", "backtest", "compare"])
+    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check"])
     parser.add_argument("--refresh", action="store_true", help="refetch today's data")
     parser.add_argument("--sims", type=int, default=Settings.sims)
     parser.add_argument("--day", default="", help="use the API cache of this date (YYYY-MM-DD)")
@@ -34,6 +35,14 @@ def main() -> None:
         "--set", action="append", default=[], help="compare: a setting to change, name=value"
     )
     parser.add_argument("--seeds", default="12,1", help="compare: simulation seeds")
+    parser.add_argument(
+        "--risk", type=float, default=0.0,
+        help="plan: risk against the field this week (spec D24); 0 = expected points, >0 shields, <0 chases",
+    )
+    parser.add_argument(
+        "--no-field", action="store_true",
+        help="plan: skip the field sample (about 1,000 requests the first time each week)",
+    )
     args = parser.parse_args()
 
     config = json.loads((ROOT / "config.local.json").read_text())
@@ -44,6 +53,9 @@ def main() -> None:
     if args.command == "compare":
         run_compare(raw, args)
         return
+    if args.command == "field-check":
+        run_field_check(raw, args)
+        return
     ctx = build_context(raw)
     gws = list(range(ctx.as_of_gw, min(ctx.as_of_gw + HORIZON_WEEKS, LAST_GW + 1)))
     overrides = {
@@ -53,13 +65,17 @@ def main() -> None:
     proj = project(ctx, gws, Settings(sims=args.sims), overrides)
     state = load_state(ctx, raw, gws, config.get("state"))
     draft = config["draft"] if args.wildcard else None
-    scenarios = run_wildcard(ctx, proj, state, draft) if args.wildcard else run_normal(ctx, proj, state)
+    eo, field_size = (None, 0) if args.no_field else field.latest_field(raw, args.day)
+    scenarios = (
+        run_wildcard(ctx, proj, state, draft) if args.wildcard
+        else run_normal(ctx, proj, state, eo, args.risk)
+    )
     with open(ROOT / "data" / f"gw{ctx.as_of_gw}-scenarios.pkl", "wb") as handle:
         pickle.dump((proj, scenarios, state), handle)
     stamp = datetime.now().strftime("%d %b %Y %H:%M IST")
     out = ROOT / "reports" / f"gw{ctx.as_of_gw}-plan.md"
     out.parent.mkdir(exist_ok=True)
-    out.write_text(render(ctx, proj, scenarios, state, stamp, draft))
+    out.write_text(render(ctx, proj, scenarios, state, stamp, draft, eo, args.risk, field_size))
     print(out)
 
 
@@ -73,6 +89,17 @@ def run_compare(raw: dict, args) -> None:
     seeds = tuple(int(s) for s in args.seeds.split(","))
     out = backtest.compare_settings(raw, gws, Settings(sims=args.sims), changes, seeds)
     print(backtest.format_comparison(changes, out))
+
+
+FIELD_CHECK_FIRST_GW = 9  # spec D23, GW9 onwards (Joshua, 2 Dec 2026: GW9-12 on 1 Dec data)
+
+
+def run_field_check(raw: dict, args) -> None:
+    upcoming = build_context(raw).as_of_gw
+    gws = list(range(FIELD_CHECK_FIRST_GW, upcoming))
+    picks = field.fetch_field(raw, [gws[0] - 1, *gws], args.day)
+    checks = backtest.field_check(raw, gws, Settings(sims=args.sims), picks)
+    print(backtest.format_field_check(checks))
 
 
 def run_backtest(raw: dict, args) -> None:

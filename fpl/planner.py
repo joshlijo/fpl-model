@@ -16,6 +16,7 @@ from .state import TeamState
 POOL_SIZE = {1: 14, 2: 45, 3: 55, 4: 28}  # best players per position kept for the optimiser
 CHANGE_COUNTS = (2, 3, 4, 5)  # wildcard mode: "fewest changes" variants to report
 TEMPLATE_OWNERSHIP = 50.0  # wildcard mode: players above this ownership form the "template"
+LOWER_RISK = 0.02  # spec D24: risk for the report's lower-risk plan (Claude's call, 2 Dec 2026)
 
 
 @dataclass
@@ -56,20 +57,39 @@ def _timed(scenarios: Scenarios, label: str, problem: Problem) -> Plan:
     return plan
 
 
-def run_normal(ctx: Context, proj: Projection, state: TeamState) -> Scenarios:
-    """Best plan from the current squad, plus rolling this week and each chip played now."""
+def risk_inputs(proj: Projection, eo: dict, risk: float) -> dict:
+    """Optimiser inputs for the D24 risk setting: field ownership and first-week variances."""
+    if eo is None or not risk:
+        return {}
+    gw = proj.gws[0]
+    variance = {pid: s.sd**2 for (pid, w), s in proj.summaries.items() if w == gw}
+    return {"risk": risk, "field_eo": eo, "variance": variance}
+
+
+def run_normal(ctx: Context, proj: Projection, state: TeamState, eo: dict = None, risk: float = 0.0) -> Scenarios:
+    """Best plan from the current squad, plus rolling this week and each chip played now, and
+    with a field sample (spec D24) a lower-risk plan. `risk` applies to the best plan and the
+    other alternatives (default 0: expected points only)."""
     gw = proj.gws[0]
     squad = tuple(state.squad)
+    extra = risk_inputs(proj, eo, risk)
     sc = Scenarios(best=None)
-    sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad))
+    sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad, **extra))
     sc.alternatives["Roll this week"] = _timed(
-        sc, "roll", build_problem(ctx, proj, state, start_squad=squad, no_moves=(gw,), no_chips=(gw,))
+        sc, "roll",
+        build_problem(ctx, proj, state, start_squad=squad, no_moves=(gw,), no_chips=(gw,), **extra),
     )
     for name, label in (("bboost", "Bench Boost this week"), ("freehit", "Free Hit this week")):
         if any(gw in weeks for weeks in state.chips.get(name, [])):
             sc.alternatives[label] = _timed(
-                sc, name, build_problem(ctx, proj, state, start_squad=squad, force_chips={gw: name})
+                sc, name,
+                build_problem(ctx, proj, state, start_squad=squad, force_chips={gw: name}, **extra),
             )
+    if eo is not None and risk < LOWER_RISK:
+        sc.alternatives["Lower-risk plan"] = _timed(
+            sc, "lower risk",
+            build_problem(ctx, proj, state, start_squad=squad, **risk_inputs(proj, eo, LOWER_RISK)),
+        )
     return sc
 
 

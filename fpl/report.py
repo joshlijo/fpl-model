@@ -1,10 +1,10 @@
 """Write the plan as a Markdown report (spec D14, revised by A5: D29)."""
 from .data import Context
 from .optimise import CHIP_NAMES, Plan
-from .planner import Scenarios
+from .planner import LOWER_RISK, Scenarios
 from .prices import price_watch
 from .projection import Projection
-from .risk import compare, field_risk
+from .risk import _scorers, compare, field_risk
 from .state import TeamState
 
 POSITION_NAMES = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -84,34 +84,43 @@ def weekly_table(ctx: Context, proj: Projection, plan: Plan) -> list:
     return lines
 
 
-def captain_table(ctx: Context, proj: Projection, plan: Plan) -> list:
+def captain_table(ctx: Context, proj: Projection, plan: Plan, eo: dict = None) -> list:
     gw = proj.gws[0]
-    lines = ["| Player | Expected pts | Chance of 10+ | Ownership |", "|---|---|---|---|"]
+    field_col = " Field effective ownership |" if eo is not None else ""
+    lines = [f"| Player | Expected pts | Chance of 10+ | Ownership |{field_col}",
+             "|---|---|---|---|" + ("---|" if eo is not None else "")]
     for pid in sorted(plan.starters[gw], key=lambda p: -proj.mean(p, gw))[:CAPTAIN_ROWS]:
         s = proj.summaries[pid, gw]
+        field_cell = f" {eo.get(pid, 0.0):.0%} |" if eo is not None else ""
         lines.append(
             f"| {_name(ctx, pid)} | {s.mean:.1f} | {s.p_double_digits:.0%} | {ctx.players[pid].ownership:.1f}% |"
+            + field_cell
         )
     return lines
 
 
-def alternatives_table(ctx: Context, proj: Projection, sc: Scenarios) -> list:
+def alternatives_table(ctx: Context, proj: Projection, sc: Scenarios, eo: dict = None) -> list:
     gw = proj.gws[0]
+    field_head = f" GW{gw} v field (mean ± sd) | Chance to beat field |" if eo is not None else ""
     lines = [
         f"| Plan | Planner score GW{gw}–{proj.gws[-1]} | vs best | GW{gw} expected | GW{gw} vs best (mean ± sd) "
-        f"| This week | Chips |",
-        "|---|---|---|---|---|---|---|",
+        f"|{field_head} This week | Chips |",
+        "|---|---|---|---|---|" + ("---|---|" if eo is not None else "") + "---|---|",
     ]
     for label, plan in [("Best plan", sc.best), *sc.alternatives.items()]:
         c = compare(proj, plan, sc.best)
+        field_cells = ""
+        if eo is not None:
+            r = field_risk(ctx, proj, _scorers(plan, gw), plan.captain[gw], eo)
+            field_cells = f" {r.mean_vs_field:+.1f} ± {r.sd_vs_field:.1f} | {r.p_beat_field:.0%} |"
         lines.append(
             f"| {label} | {plan.objective:.1f} | {plan.objective - sc.best.objective:+.1f} | {plan.expected[gw]:.1f} "
-            f"| {c.mean_gain:+.1f} ± {c.sd_gain:.1f} | {_moves(ctx, plan, gw)} | {_chip_weeks(plan)} |"
+            f"| {c.mean_gain:+.1f} ± {c.sd_gain:.1f} |{field_cells} {_moves(ctx, plan, gw)} | {_chip_weeks(plan)} |"
         )
     return lines
 
 
-def draft_table(ctx: Context, proj: Projection, sc: Scenarios, draft: list) -> list:
+def draft_table(ctx: Context, proj: Projection, sc: Scenarios, draft: list, eo: dict = None) -> list:
     gw = proj.gws[0]
     rows = [("Best squad", sc.best), ("Template core (all >50% owned)", sc.template)]
     rows += [("Your draft as is", sc.draft)]
@@ -123,7 +132,7 @@ def draft_table(ctx: Context, proj: Projection, sc: Scenarios, draft: list) -> l
     ]
     for label, plan in rows:
         c = compare(proj, plan, sc.draft)
-        r = field_risk(ctx, proj, plan.starters[gw], plan.captain[gw])
+        r = field_risk(ctx, proj, _scorers(plan, gw), plan.captain[gw], eo)
         changes = []
         for position in POSITION_NAMES:
             outs = [p for p in draft if p not in plan.squads[gw] and ctx.players[p].position == position]
@@ -174,7 +183,7 @@ def free_hit_lines(sc: Scenarios) -> list:
 
 
 def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, generated: str,
-           draft: list = None) -> str:
+           draft: list = None, eo: dict = None, risk: float = 0.0, field_size: int = 0) -> str:
     gw = proj.gws[0]
     best = sc.best
     wildcard = draft is not None
@@ -195,9 +204,22 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         "",
     ]
     if wildcard:
-        compare_part = ["## Scenarios", "", *draft_table(ctx, proj, sc, draft), ""]
+        compare_part = ["## Scenarios", "", *draft_table(ctx, proj, sc, draft, eo), ""]
     else:
-        compare_part = ["## Alternatives", "", *alternatives_table(ctx, proj, sc), ""]
+        compare_part = ["## Alternatives", "", *alternatives_table(ctx, proj, sc, eo), ""]
+    if eo is not None:
+        compare_part += [
+            f"The field is {field_size:,} managers near your overall rank, with their picks from last "
+            "week (this week's are private until the deadline; spec D21–D23). Last week's picks "
+            "under-state the field by about 1.2 points a week (GW9–12 check: 85% of results inside the "
+            "predicted 10–90% range), the same for every plan, so compare plans rather than reading the "
+            "mean on its own. That check used other managers' teams; yours is chosen by this model, so "
+            "its mean may run a little high (not measured). Players' points are treated as independent: teammates' shared goals and "
+            "clean sheets aren't, so the spread is a little narrow for stacked teams. "
+            f"The lower-risk plan uses risk {LOWER_RISK} (spec D24)"
+            + (f"; this report's plans use risk {risk}." if risk else "; the others use 0 (expected points only)."),
+            "",
+        ]
     note = (
         "The planner score is expected points with later weeks discounted (×0.9 a week), minus hits "
         "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
@@ -229,7 +251,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         "",
         f"## Captain options GW{gw}",
         "",
-        *captain_table(ctx, proj, best),
+        *captain_table(ctx, proj, best, eo),
         "",
         *free_hit_lines(sc),
         "## Price changes tonight",

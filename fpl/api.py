@@ -17,9 +17,11 @@ def cache_dir(day: str = "") -> Path:
     return path
 
 
-def fetch_json(endpoint: str, day: str = "", refresh: bool = False):
-    """Return the endpoint's JSON, reading the day's cache when present."""
-    path = cache_dir(day) / (endpoint.strip("/").replace("/", "_") + ".json")
+def fetch_json(endpoint: str, day: str = "", refresh: bool = False, cache_name: str = ""):
+    """Return the endpoint's JSON, reading the day's cache when present. `cache_name` (e.g.
+    "field/picks_1_9") sets the cached file's path inside the day's folder."""
+    path = cache_dir(day) / ((cache_name or endpoint.strip("/").replace("/", "_")) + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not refresh:
         return json.loads(path.read_text())
     request = urllib.request.Request(BASE_URL + endpoint, headers={"User-Agent": USER_AGENT})

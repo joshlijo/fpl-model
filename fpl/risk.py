@@ -1,9 +1,9 @@
-"""Points against the field for one gameweek (spec D9).
+"""Points against the field for one gameweek (spec D9, revised by A3: D21-D24).
 
-The field's score is estimated as the sum of every player's points weighted by their
-effective ownership (owners who start them + captains). Real captaincy numbers aren't public, so the
-field's captain picks are an estimate: shared among the ten most-owned attackers in
-proportion to ownership times expected points.
+The field's score is the sum of every player's simulated points weighted by effective ownership.
+With the field sample (fpl.field) that ownership is the sample's mean pick multiplier, captains
+included. Without it (`--no-field`), the old estimate is used: ownership x 11/15, with captaincy
+shared among the ten most-owned attackers by ownership times expected points.
 """
 from dataclasses import dataclass
 
@@ -63,10 +63,11 @@ def effective_ownership(ctx: Context, proj: Projection, gw: int) -> dict:
     return eo
 
 
-def field_risk(ctx: Context, proj: Projection, starters: list, captain: int) -> FieldRisk:
+def field_risk(ctx: Context, proj: Projection, starters: list, captain: int, eo: dict = None) -> FieldRisk:
+    """`eo`: effective ownership from the field sample (spec D22); without it, the estimate."""
     gw = proj.gws[0]
-    eo = effective_ownership(ctx, proj, gw)
+    eo = eo if eo is not None else effective_ownership(ctx, proj, gw)
     mine = _xi_points(proj, starters, captain)
-    field = sum(eo[p] * proj.samples[p] for p in proj.samples)
+    field = sum(eo.get(p, 0.0) * proj.samples[p] for p in proj.samples)
     diff = mine - field
     return FieldRisk(float(diff.mean()), float(diff.std()), float((diff > 0).mean()))

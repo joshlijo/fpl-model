@@ -59,6 +59,13 @@ class Problem:
     force_chips: dict = field(default_factory=dict)  # gw -> chip name that must be played
     no_moves: tuple = ()  # gameweeks with no transfers (e.g. "roll this week")
     no_chips: tuple = ()  # gameweeks where no chip may be played
+    # Spec D24 (Joshua, 2 Dec 2026): first-week risk against the field. The objective loses
+    # risk x sum over players of (multiplier - field ownership)^2 x variance, the variance of
+    # (your points - the field's) if players' points were independent. 0 = expected points only;
+    # above 0 shields, below 0 chases.
+    risk: float = 0.0
+    field_eo: dict = None  # pid -> effective ownership in the field sample (spec D22)
+    variance: dict = None  # pid -> variance of the first week's points
 
 
 @dataclass
@@ -75,6 +82,7 @@ class Plan:
     hits: dict = field(default_factory=dict)
     free_transfers: dict = field(default_factory=dict)  # gw -> free transfers available
     expected: dict = field(default_factory=dict)  # gw -> expected XI points incl. captain/chip
+    risk_penalty: float = 0.0  # spec D24: the risk term the solver subtracted (objective excludes it)
 
     @property
     def bench_boost_gw(self):
@@ -233,6 +241,15 @@ def solve(problem: Problem) -> Plan:
             objective[z[p, w]] -= ev * BENCH_WEIGHT
             objective[c[p, w]] -= ev
             objective[b[p, w]] -= ev * (1 - BENCH_WEIGHT)
+        if i == 0 and problem.risk and problem.field_eo is not None:
+            # multiplier m = s + c + b (they can't overlap), so m^2 = s + 3c + b and
+            # (m - e)^2 = (1 - 2e)s + (3 - 2e)c + (1 - 2e)b + e^2 (the constant is left out).
+            for p in P:
+                e = problem.field_eo.get(p, 0.0)
+                var = problem.variance.get(p, 0.0) * problem.risk
+                objective[s[p, w]] += var * (1 - 2 * e)
+                objective[c[p, w]] += var * (3 - 2 * e)
+                objective[b[p, w]] += var * (1 - 2 * e)
         if w in hits:
             objective[hits[w]] += HIT_COST * decay
             for p in P:
@@ -330,4 +347,16 @@ def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft) -> Plan
             plan.transfers[w] = ([p for p in P if on(tout[p, w])], [p for p in P if on(tin[p, w])])
             plan.hits[w] = int(round(result.x[hits[w]]))
             plan.free_transfers[w] = int(round(result.x[ft[w]]))
+    if problem.risk and problem.field_eo is not None:
+        w = problem.gws[0]
+        bench_boost = w in plan.bench_boost_gws
+        mult = lambda p: (p in plan.starters[w]) + (p == plan.captain[w]) + (
+            bench_boost and p in plan.scoring_squads[w] and p not in plan.starters[w]
+        )
+        plan.risk_penalty = problem.risk * sum(
+            problem.variance.get(p, 0.0) * ((mult(p) - problem.field_eo.get(p, 0.0)) ** 2
+                                            - problem.field_eo.get(p, 0.0) ** 2)
+            for p in P
+        )
+        plan.objective += plan.risk_penalty  # report expected points; the penalty is kept apart
     return plan

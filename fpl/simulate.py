@@ -12,7 +12,7 @@ from .scoring import (
     SAVES_PER_POINT,
     Scoring,
 )
-from .teams import TeamRatings, draw_goals
+from .teams import TeamRatings, blend_odds, draw_goals
 
 FULL_GAME = 90
 PARTIAL_START_MINUTES = 45
@@ -201,7 +201,7 @@ def simulate_gameweek(
     ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims,
     bps_noise=BPS_NOISE, sources=None, assist_strength=1.0, goals_shape=None,
     defcon_shape=None, defcon_scale=1.0, other_share=None, other_share_measured=False,
-    defcon_pressure=0.0, defcon_own=0.0,
+    defcon_pressure=0.0, defcon_own=0.0, odds=None, odds_weight=0.0,
 ):
     """player id -> points samples for this gameweek (players without a game get zeros).
     If `sources` is a dict, it is filled with player id -> mean points by source."""
@@ -220,6 +220,12 @@ def simulate_gameweek(
             fixture.home: ratings.expected_goals(fixture.home, fixture.away, True),
             fixture.away: ratings.expected_goals(fixture.away, fixture.home, False),
         }
+        if odds_weight and odds and fixture.id in odds:  # spec D45
+            home, away = odds[fixture.id]
+            lam = {
+                fixture.home: blend_odds(lam[fixture.home], home, odds_weight),
+                fixture.away: blend_odds(lam[fixture.away], away, odds_weight),
+            }
         goals = {team: draw_goals(lam[team], goals_shape, rng, sims)[0] for team in lam}
         points_list, bps_list, ids, means_list = [], [], [], []
         for team, opp in ((fixture.home, fixture.away), (fixture.away, fixture.home)):

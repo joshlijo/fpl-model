@@ -103,6 +103,11 @@ def fit_ratings(
     return TeamRatings(mu=float(beta[0]), home=float(beta[1]), attack=attack, defence=defence)
 
 
+def blend_odds(lam: float, odds_lam: float, weight: float) -> float:
+    """Expected goals from ratings and from the odds, blended on the log scale (spec D45)."""
+    return float(np.exp((1 - weight) * np.log(lam) + weight * np.log(odds_lam)))
+
+
 def points_per_game(ctx: Context) -> dict:
     """Team -> league points per game from finished fixtures before the cutoff (spec D37)."""
     points, games = defaultdict(float), defaultdict(int)

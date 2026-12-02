@@ -50,6 +50,7 @@ class Settings:
     crowd_weight: float = 5.0
     yellow_bans: float = 1.0  # spec D43 (2 Dec 2026): 1 = chance of a 5-yellow ban lowers availability
     penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
+    odds_weight: float = 0.0  # spec D45 (rejected 2 Dec 2026, retest after GW19): odds' weight, log scale
     sims: int = 10_000
     seed: int = 12
 
@@ -70,11 +71,12 @@ class Projection:
 
 def project(
     ctx: Context, gws: list, settings: Settings, overrides: dict = None, use_flags: bool = True,
-    crowd: dict = None, taker_changes: dict = None,
+    crowd: dict = None, taker_changes: dict = None, odds: dict = None,
 ) -> Projection:
     """use_flags=False ignores today's injury flags (the backtest must not see them). `crowd`:
     player id -> net transfers / owners in the open window, used for the first week (spec D42).
-    `taker_changes`: team -> (old, new, gameweek) penalty-taker changes (spec D39, live only)."""
+    `taker_changes`: team -> (old, new, gameweek) penalty-taker changes (spec D39, live only).
+    `odds`: fixture id -> (home, away) odds-implied expected goals (spec D45)."""
     rng = np.random.default_rng(settings.seed)
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
     ratings = fit_ratings(
@@ -119,6 +121,8 @@ def project(
             other_share_measured=bool(settings.other_share_measured),
             defcon_pressure=settings.defcon_pressure,
             defcon_own=settings.defcon_own,
+            odds=odds,
+            odds_weight=settings.odds_weight,
         )
         for pid, sample in samples.items():
             summaries[pid, gw] = summarise(sample)

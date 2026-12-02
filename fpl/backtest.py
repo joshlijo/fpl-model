@@ -20,7 +20,7 @@ from .scoring import (
     Scoring,
 )
 from .simulate import SOURCES
-from .teams import fit_ratings, match_xg, p_zero
+from .teams import blend_odds, fit_ratings, match_xg, p_zero
 
 FIRST_GW = 4
 POOL_LOOKBACK = 3  # pool: played in any of the 3 gameweeks before (known in advance)
@@ -119,7 +119,7 @@ def week_crowd(raw: dict, gw: int) -> dict:
 def week_rows(raw: dict, gw: int, settings: Settings) -> list:
     ctx = build_context(raw, as_of_gw=gw)
     crowd = week_crowd(raw, gw) if settings.crowd_weight else None
-    proj = project(ctx, [gw], settings, use_flags=False, crowd=crowd)
+    proj = project(ctx, [gw], settings, use_flags=False, crowd=crowd, odds=raw.get("odds"))
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
     group = attacker_group(ctx)
     rows = []
@@ -183,6 +183,8 @@ def team_week_rows(raw: dict, gw: int, settings: Settings, full=None) -> list:
         sides = ((f.home, f.away, True, f.home_goals), (f.away, f.home, False, f.away_goals))
         for team, opp, home, goals in sides:
             predicted = r.expected_goals(team, opp, home)
+            if settings.odds_weight and f.id in raw.get("odds", {}):  # spec D45
+                predicted = blend_odds(predicted, raw["odds"][f.id][0 if home else 1], settings.odds_weight)
             rows.append(TeamRow(
                 gw=gw, team=team, opponent=opp, home=home,
                 predicted=predicted, p_zero=p_zero(predicted, settings.goals_shape),

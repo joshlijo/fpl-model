@@ -879,3 +879,33 @@ def test_penalty_taker_change_is_read_from_snapshots_and_moves_a_fading_share(tm
         history=history + [{"round": r, "minutes": 90} for r in range(13, 19)])}),
         {1: prof(1, 0.3), 2: prof(2, 0.1)}, changes, 6.0)
     assert 0 < 0.3 - later[1].rates["goal_share"] < PENALTY_SHARE  # fades as new weeks come in
+
+
+def test_odds_inversion_recovers_expected_goals_and_blend_is_geometric():
+    """Spec D45: market chances made from known expected goals give those goals back."""
+    from fpl.odds import _pmf, implied_goals
+    from fpl.teams import blend_odds
+
+    for shape in (None, 20.0):
+        ph, pa = _pmf(1.9, shape), _pmf(0.8, shape)
+        grid = np.outer(ph, pa)
+        totals = np.add.outer(np.arange(len(ph)), np.arange(len(pa)))
+        home, away = implied_goals(np.tril(grid, -1).sum(), np.triu(grid, 1).sum(), grid[totals >= 3].sum(), shape)
+        assert abs(home - 1.9) < 0.01 and abs(away - 0.8) < 0.01
+    assert abs(blend_odds(1.0, 4.0, 0.5) - 2.0) < 1e-12 and blend_odds(1.3, 9.0, 0.0) == 1.3
+
+
+def test_odds_rows_map_to_fpl_fixtures_and_unknown_names_fail():
+    from fpl.odds import match_odds
+
+    boot = {"teams": [{"id": 1, "name": "Spurs"}, {"id": 2, "name": "Man Utd"}]}
+    fixtures = [{"id": 7, "team_h": 1, "team_a": 2}]
+    row = {"Div": "E0", "HomeTeam": "Tottenham", "AwayTeam": "Man United", "AvgH": "2.0", "AvgD": "3.5",
+           "AvgA": "3.8", "Avg>2.5": "1.8", "Avg<2.5": "2.0"}
+    out = match_odds([row, {**row, "Div": "E1"}], boot, fixtures)
+    assert set(out) == {7} and out[7][0] > out[7][1]
+    try:
+        match_odds([{**row, "HomeTeam": "Wrexham"}], boot, fixtures)
+        assert False, "an unknown team must fail loudly"
+    except ValueError:
+        pass

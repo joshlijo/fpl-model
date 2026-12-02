@@ -11,6 +11,7 @@ from . import backtest, field
 from .api import DATA_DIR, fetch_all
 from .data import build_context
 from .planner import run_normal, run_wildcard
+from .odds import load_odds
 from .players import live_crowd
 from .projection import Settings, project
 from .report import render
@@ -41,6 +42,7 @@ def main() -> None:
         "--risk", type=float, default=0.0,
         help="plan: risk against the field this week (spec D24); 0 = expected points, >0 shields, <0 chases",
     )
+    parser.add_argument("--no-odds", action="store_true", help="skip the bookmaker odds (spec D45)")
     parser.add_argument(
         "--no-field", action="store_true",
         help="plan: skip the field sample (about 1,000 requests the first time each week)",
@@ -49,6 +51,11 @@ def main() -> None:
 
     config = json.loads((ROOT / "config.local.json").read_text())
     raw = fetch_all(config["team_id"], day=args.day, refresh=args.refresh)
+    # Spec D45 (rejected 2 Dec 2026, retest after GW19): odds are fetched only when a weight is in
+    # use, the default or a `compare --set odds_weight=...`; football-data.co.uk, two cached CSVs.
+    wants_odds = Settings.odds_weight or any(item.startswith("odds_weight=") for item in args.set)
+    if wants_odds and not args.no_odds:
+        raw["odds"] = load_odds(raw, args.day, args.refresh, Settings.goals_shape)
     if args.command == "backtest":
         run_backtest(raw, args)
         return
@@ -66,7 +73,10 @@ def main() -> None:
     }
     crowd = live_crowd(raw["bootstrap"])  # spec D42: unflagged players, the window so far
     changes = taker_changes(DATA_DIR, args.day or datetime.now().strftime("%Y-%m-%d"))  # spec D39
-    proj = project(ctx, gws, Settings(sims=args.sims), overrides, crowd=crowd, taker_changes=changes)
+    proj = project(
+        ctx, gws, Settings(sims=args.sims), overrides, crowd=crowd, taker_changes=changes,
+        odds=raw.get("odds"),
+    )
     state = load_state(ctx, raw, gws, config.get("state"))
     draft = config["draft"] if args.wildcard else None
     eo, field_size = (None, 0) if args.no_field else field.latest_field(raw, args.day)

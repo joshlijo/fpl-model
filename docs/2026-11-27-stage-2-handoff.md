@@ -6,6 +6,17 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after A6 part 3 (2 Dec 2026)
+
+Part 2 is committed (`753d6e2`). Part 3 (D45, odds) is built and tested, not adopted, and not committed.
+
+| Item | Value |
+|---|---|
+| Source (Q10) | football-data.co.uk: this season's results with pre-deadline odds, and the coming fixtures. Free, no account, no licence stated (personal use, with credit). |
+| Result | Odds predict team xG better than the ratings but GW8–12 actual goals worse, so player predictions fail D34 at every weight (0.25: −0.0030 / −0.0015). Over GW4–12 pool correlation rises (0.4085 → 0.41+). Rejected for now; `odds_weight` stays 0 and odds are fetched only when a weight is set. |
+| A6 status | All parts done. Retest after GW19: D36, D37 (`ppg_weight`), D38, D41, D44 (with F32), D45 (`odds_weight`), negative-binomial shapes. |
+| Next | Commit part 3 when Joshua asks. Then the GW14 plan (`fpl plan --refresh`, which now also fetches the field). |
+
 ## Update after A6 part 2 (2 Dec 2026)
 
 A3 is committed (`41864ad`). A6 part 2 is built, not committed. Details in the spec, D39–D44 and F32–F34.

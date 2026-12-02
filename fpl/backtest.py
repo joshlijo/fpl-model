@@ -19,12 +19,12 @@ from .scoring import (
     Scoring,
 )
 from .simulate import SOURCES
-from .teams import fit_ratings, match_xg
+from .teams import fit_ratings, match_xg, p_zero
 
 FIRST_GW = 4
 POOL_LOOKBACK = 3  # pool: played in any of the 3 gameweeks before (known in advance)
 LAST_N = 5
-CHECK_WEEKS = 4  # walk-forward checks on the last 4 weeks
+CHECK_WEEKS = 5  # walk-forward checks on the last 5 weeks (spec D34: GW8-12; was 4 to A5)
 GRID = {
     "rate_half_life": (3.0, 4.5, 6.0, 9.0, 13.0, 20.0),
     "minutes_half_life": (1.0, 1.5, 2.0, 3.0, 4.0),
@@ -151,13 +151,14 @@ class TeamRow:
     home_term: float
     xg: float
     goals: int
+    p_zero: float = 0.0  # predicted chance of 0 goals (spec D35)
 
 
 def team_week_rows(raw: dict, gw: int, settings: Settings, full=None) -> list:
     ctx = build_context(raw, as_of_gw=gw)
     r = fit_ratings(
         ctx, settings.team_half_life, settings.ridge, settings.xg_blend,
-        settings.attack_ridge, settings.defence_ridge,
+        settings.attack_ridge, settings.defence_ridge, settings.goal_level, settings.ppg_weight,
     )
     full = full or build_context(raw)  # only to score the week afterwards
     xg = match_xg(full)
@@ -167,9 +168,10 @@ def team_week_rows(raw: dict, gw: int, settings: Settings, full=None) -> list:
             continue
         sides = ((f.home, f.away, True, f.home_goals), (f.away, f.home, False, f.away_goals))
         for team, opp, home, goals in sides:
+            predicted = r.expected_goals(team, opp, home)
             rows.append(TeamRow(
                 gw=gw, team=team, opponent=opp, home=home,
-                predicted=r.expected_goals(team, opp, home),
+                predicted=predicted, p_zero=p_zero(predicted, settings.goals_shape),
                 attack=r.attack[team], defence=r.defence[opp], home_term=r.home if home else 0.0,
                 xg=xg.get((f.id, team), 0.0), goals=goals or 0,
             ))
@@ -209,15 +211,19 @@ class Metrics:
     corr: float
     mae: float
     bias: float  # actual minus predicted
+    mse: float = float("nan")  # mean squared error: lowest at the true mean (MAE: at the median)
 
 
 def metrics(rows: list, method: str) -> Metrics:
     if len(rows) < 2:
-        return Metrics(len(rows), float("nan"), float("nan"), float("nan"))
+        return Metrics(len(rows), float("nan"), float("nan"), float("nan"), float("nan"))
     pred = np.array([getattr(r, method) for r in rows])
     actual = np.array([r.actual for r in rows])
     corr = float(np.corrcoef(pred, actual)[0, 1]) if pred.std() > 0 else float("nan")
-    return Metrics(len(rows), corr, float(np.abs(pred - actual).mean()), float((actual - pred).mean()))
+    return Metrics(
+        len(rows), corr, float(np.abs(pred - actual).mean()), float((actual - pred).mean()),
+        float(((pred - actual) ** 2).mean()),
+    )
 
 
 def pool(rows: list) -> list:
@@ -308,16 +314,55 @@ def _assist_ratio(rows: list, position: int) -> float:
     return pred / act if act else float("nan")
 
 
+def _source_means(rows: list, position: int, key: str) -> tuple:
+    """(predicted, actual) mean points per player-game from one source (spec D35)."""
+    group = [r for r in rows if r.position == position]
+    if not group:
+        return (float("nan"), float("nan"))
+    return (mean(r.pred_sources.get(key, 0.0) for r in group),
+            mean(r.act_sources.get(key, 0.0) for r in group))
+
+
 def _bar_measures(rows: list, team_rows: list) -> dict:
     p = pool(rows)
     m = metrics(p, "model")
+    played = [r for r in p if r.played]
     return {
         "corr": m.corr,
         "mae": m.mae,
         "slope": {name: slope([r for r in p if r.position == pos]) for pos, name in POSITIONS.items()},
         "team_slope": team_slopes(team_rows)["xg"] if team_rows else float("nan"),
+        "team_parts": {k: team_slopes(team_rows)[k] for k in ("attack", "defence", "home")}
+        if team_rows else {},
         "assists": {name: _assist_ratio(p, pos) for pos, name in POSITIONS.items() if pos > 1},
+        # Spec D35: keeper and defender levels by source, and team goals at 0.
+        "played_slope": {name: slope([r for r in played if r.position == pos])
+                         for pos, name in POSITIONS.items() if pos <= 2},
+        "cs": {name: _source_means(p, pos, "clean_sheets") for pos, name in POSITIONS.items() if pos <= 2},
+        "defcon": {name: _source_means(p, pos, "defcon") for pos, name in ((2, "DEF"), (3, "MID"))},
+        "saves": {"GKP": _source_means(p, 1, "conceded_saves")},
+        "p_zero": (mean(r.p_zero for r in team_rows), mean(r.goals == 0 for r in team_rows))
+        if team_rows else (float("nan"), float("nan")),
+        "goals": (mean(r.predicted for r in team_rows), mean(r.goals for r in team_rows))
+        if team_rows else (float("nan"), float("nan")),
     }
+
+
+def position_bias(rows: list) -> dict:
+    """Position -> (mean of predicted − actual, its standard error), pool rows (spec D34 revised)."""
+    out = {}
+    for pos, name in POSITIONS.items():
+        diffs = [r.model - r.actual for r in pool(rows) if r.position == pos]
+        if len(diffs) > 1:
+            out[name] = (mean(diffs), stdev(diffs) / len(diffs) ** 0.5)
+    return out
+
+
+def bias_gate(before: dict, after: dict) -> bool:
+    """Spec D34 (revised 1 Dec 2026): no position's total bias moves away from 0 by more than
+    1 se. MAE is no longer a gate: FPL points are skewed, so MAE is lowest at the median and
+    rejects any fix that moves a mean towards the truth."""
+    return all(abs(after[k][0]) - abs(before[k][0]) <= before[k][1] for k in before if k in after)
 
 
 def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1)) -> dict:
@@ -334,9 +379,14 @@ def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=
         wb, wa = by_week(before), by_week(after)
         corr_d = [wa[c].corr - wb[c].corr for c in checks]
         mae_d = [wa[c].mae - wb[c].mae for c in checks]
+        mse_d = [wa[c].mse - wb[c].mse for c in checks]
         measures = _bar_measures(after, run_teams(raw, gws, changed_settings))
         measures["corr_change"] = (mean(corr_d), _se(corr_d))
         measures["mae_change"] = (mean(mae_d), _se(mae_d))
+        measures["mse_change"] = (mean(mse_d), _se(mse_d))
+        measures["bias_before"], measures["bias"] = position_bias(before), position_bias(after)
+        measures["corr_ok"] = mean(corr_d) >= -_se(corr_d)
+        measures["bias_ok"] = bias_gate(measures["bias_before"], measures["bias"])
         per_seed.append(measures)
     out = dict(per_seed[0])
     out["seeds"] = per_seed
@@ -348,12 +398,31 @@ def format_comparison(changes: dict, out: dict) -> str:
     for seed_out in out["seeds"]:
         c, cs = seed_out["corr_change"]
         m, ms = seed_out["mae_change"]
+        q, qs = seed_out["mse_change"]
         slopes = " ".join(f"{k} {v:.2f}" for k, v in seed_out["slope"].items())
         assists = " ".join(f"{k} {v:.2f}" for k, v in seed_out["assists"].items())
+        pair = lambda d: " ".join(f"{k} {v[0]:.3f}/{v[1]:.3f}" for k, v in d.items())
+        played = " ".join(f"{k} {v:.2f}" for k, v in seed_out["played_slope"].items())
         lines.append(
             f"  corr {seed_out['corr']:.4f} MAE {seed_out['mae']:.4f} | check weeks: corr {c:+.4f} ± {cs:.4f}, "
-            f"MAE {m:+.4f} ± {ms:.4f} | slopes {slopes} | team xG slope {seed_out['team_slope']:.2f} "
+            f"MAE {m:+.4f} ± {ms:.4f}, MSE {q:+.4f} ± {qs:.4f} | slopes {slopes} | team xG slope {seed_out['team_slope']:.2f} "
             f"| assists predicted/actual {assists}"
+        )
+        lines.append(
+            f"    D35, predicted/actual per game: clean sheets {pair(seed_out['cs'])} | defcon "
+            f"{pair(seed_out['defcon'])} | conceded+saves {pair(seed_out['saves'])} | team P(0 goals) "
+            f"{seed_out['p_zero'][0]:.3f}/{seed_out['p_zero'][1]:.3f} | team goals "
+            f"{seed_out['goals'][0]:.3f}/{seed_out['goals'][1]:.3f} | slopes among played {played} "
+            f"| log xG on rating parts " + " ".join(f"{k} {v:.2f}" for k, v in seed_out["team_parts"].items())
+        )
+        bias = " ".join(
+            f"{k} {seed_out['bias_before'][k][0]:+.3f}→{v[0]:+.3f} (se {seed_out['bias_before'][k][1]:.3f})"
+            for k, v in seed_out["bias"].items()
+        )
+        verdict = lambda ok: "pass" if ok else "FAIL"
+        lines.append(
+            f"    D34 gates: correlation {verdict(seed_out['corr_ok'])}, bias {verdict(seed_out['bias_ok'])} "
+            f"| bias predicted − actual, all weeks: {bias}"
         )
     return "\n".join(lines)
 
@@ -537,7 +606,10 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
         "|---|---|",
         *[
             f"| `{name}` | {getattr(settings, name)} |"
-            for name in (*GRID, "start_prior", "sims", "seed")
+            for name in (
+                *GRID, "start_prior", "goals_shape", "defcon_shape", "other_share_measured",
+                "saves_prior", "sims", "seed",
+            )
         ],
     ]
     if verdicts:

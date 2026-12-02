@@ -49,14 +49,19 @@ def fit_ratings(
     xg_blend: float = XG_BLEND,
     attack_ridge: float = None,
     defence_ridge: float = None,
+    goal_level: float = 0.0,
+    ppg_weight: float = 0.0,
 ) -> TeamRatings:
     """Poisson ratings with a ridge pulling each side towards average. `attack_ridge` and
-    `defence_ridge` override `ridge` for one side (spec D30 candidates)."""
+    `defence_ridge` override `ridge` for one side (spec D30 candidates). `goal_level` moves the
+    league rate from the blended target's level towards actual goals (0 = off, 1 = all the way;
+    spec D35 candidate 4: goals have run at about 0.95 of xG). `ppg_weight` adds weight x (points
+    per game - league mean) to each attack (spec D37)."""
     teams = sorted(ctx.teams)
     index = {t: i for i, t in enumerate(teams)}
     n = len(teams)
     xg = match_xg(ctx)
-    rows, targets, weights = [], [], []
+    rows, targets, weights, goal_list = [], [], [], []
     for f in ctx.fixtures:
         if not f.finished:
             continue
@@ -71,8 +76,10 @@ def fit_ratings(
             x[2 + n + index[opp]] = -1.0
             rows.append(x)
             targets.append(xg_blend * xg.get((f.id, team), 0.0) + (1 - xg_blend) * (goals or 0))
+            goal_list.append(goals or 0)
             weights.append(w)
     X, y, w = np.array(rows), np.array(targets), np.array(weights)
+    goals = np.array(goal_list, dtype=float)
     beta = np.zeros(2 + 2 * n)
     beta[0] = np.log(max(np.average(y, weights=w), 0.1))
     penalty = np.full(2 + 2 * n, ridge)
@@ -85,6 +92,39 @@ def fit_ratings(
         hessian = (X * (w * rate)[:, None]).T @ X + np.diag(penalty)
         step = np.linalg.solve(hessian, gradient)
         beta += step / max(1.0, np.abs(step).max() / MAX_STEP)
+    if goal_level:
+        beta[0] += goal_level * np.log(max(w @ goals, 1e-6) / max(w @ y, 1e-6))
     attack = {t: float(beta[2 + index[t]]) for t in teams}
+    if ppg_weight:
+        ppg = points_per_game(ctx)
+        league = float(np.mean(list(ppg.values())))
+        attack = {t: a + ppg_weight * (ppg.get(t, league) - league) for t, a in attack.items()}
     defence = {t: float(beta[2 + n + index[t]]) for t in teams}
     return TeamRatings(mu=float(beta[0]), home=float(beta[1]), attack=attack, defence=defence)
+
+
+def points_per_game(ctx: Context) -> dict:
+    """Team -> league points per game from finished fixtures before the cutoff (spec D37)."""
+    points, games = defaultdict(float), defaultdict(int)
+    for f in ctx.fixtures:
+        if not f.finished:
+            continue
+        for team, gf, ga in ((f.home, f.home_goals, f.away_goals), (f.away, f.away_goals, f.home_goals)):
+            points[team] += 3 if gf > ga else 1 if gf == ga else 0
+            games[team] += 1
+    return {t: points[t] / games[t] for t in games}
+
+
+def draw_goals(lam, shape, rng, sims: int) -> np.ndarray:
+    """Team goals for each sim. `shape` None: Poisson. A number: negative binomial with the same
+    mean and variance mean + mean^2 / shape, drawn as a Poisson with a gamma-scaled rate (spec
+    D35: Poisson gives too few 0-goal games, 0.240 predicted v 0.289 actual)."""
+    lam = np.asarray(lam, dtype=float).reshape(-1, 1)
+    if not shape:
+        return rng.poisson(lam, (lam.shape[0], sims))
+    return rng.poisson(lam * rng.gamma(shape, 1.0 / shape, (lam.shape[0], sims)))
+
+
+def p_zero(lam: float, shape) -> float:
+    """Chance of 0 goals under `draw_goals`."""
+    return float(np.exp(-lam)) if not shape else float((shape / (shape + lam)) ** shape)

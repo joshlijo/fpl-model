@@ -25,6 +25,23 @@ class Settings:
     xg_blend: float = teams.XG_BLEND
     bps_noise: float = simulate.BPS_NOISE
     assist_position_factor: float = 1.0  # spec D31 (30 Nov 2026): 0 off, 1 full position factor
+    # Spec D35 candidate 1 (adopted 1 Dec 2026, retested on the new base): team goals are negative
+    # binomial; shape 20 passed the D34 gates on both seeds (4-15 failed correlation).
+    goals_shape: float = 20.0
+    # Spec D35 candidate 3 (adopted 1 Dec 2026): defcon counts are wider than Poisson; NB shape 30
+    # passed the D34 gates on both seeds (the likelihood prefers 15-20, which failed correlation).
+    defcon_shape: float = 30.0
+    defcon_scale: float = 1.0  # spec D35 candidate 3: multiplier on each player's defcon rate
+    defcon_prior: float = None  # spec D35 candidate 3: prior 90s for defcon only (None = prior_nineties)
+    # Spec D35 candidate 6 (adopted 1 Dec 2026): a keeper's own saves rate barely predicts his saves
+    # (coefficient 0.14 v 1.0 used), so it is pulled hard towards the price-band prior.
+    saves_prior: float = 32.0
+    goal_level: float = 0.0  # spec D35 candidate 4 (not adopted): rate towards actual goals (0 off, 1 full)
+    other_share: float = None  # spec D35 candidate 4: fixed 'someone else' goal share (None = today)
+    ppg_weight: float = 0.0  # spec D37 (not adopted): attack + weight x (points per game - league mean)
+    # Spec D35 candidate 4 (adopted 1 Dec 2026): 'someone else' gets the own-goal share measured
+    # before the cutoff and players on the pitch split the rest; it used to get about 11% v 4%.
+    other_share_measured: float = 1.0
     sims: int = 10_000
     seed: int = 12
 
@@ -51,7 +68,7 @@ def project(
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
     ratings = fit_ratings(
         ctx, settings.team_half_life, settings.ridge, settings.xg_blend,
-        settings.attack_ridge, settings.defence_ridge,
+        settings.attack_ridge, settings.defence_ridge, settings.goal_level, settings.ppg_weight,
     )
     profiles = build_profiles(
         ctx,
@@ -59,6 +76,8 @@ def project(
         settings.minutes_half_life,
         settings.prior_nineties,
         settings.start_prior,
+        settings.defcon_prior,
+        settings.saves_prior,
     )
     avail = {
         pid: availability(p, gws, ctx.bootstrap) if use_flags else {gw: 1.0 for gw in gws}
@@ -73,6 +92,11 @@ def project(
             ctx, gw, profiles, avail, ratings, scoring, rng, settings.sims, settings.bps_noise,
             sources=by_source,
             assist_strength=settings.assist_position_factor,
+            goals_shape=settings.goals_shape,
+            defcon_shape=settings.defcon_shape,
+            defcon_scale=settings.defcon_scale,
+            other_share=settings.other_share,
+            other_share_measured=bool(settings.other_share_measured),
         )
         for pid, sample in samples.items():
             summaries[pid, gw] = summarise(sample)

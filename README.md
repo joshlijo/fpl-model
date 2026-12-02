@@ -32,7 +32,7 @@ Create `config.local.json` (git-ignored):
 | Plan with fresh data | `.venv/bin/python -W ignore -m fpl plan --refresh` |
 | Backtest GW4 to the latest finished week (writes `docs/backtest-results.md`, about 5 s) | `.venv/bin/python -W ignore -m fpl backtest` |
 | Backtest and tune settings (about 3 min) | `.venv/bin/python -W ignore -m fpl backtest --tune` |
-| Compare changed settings with the defaults (correlation, MAE, slopes, team goals, assists; 2 seeds) | `.venv/bin/python -W ignore -m fpl compare --set attack_ridge=16` |
+| Compare changed settings with the defaults on 2 seeds: the two pass/fail gates (correlation over the last 5 weeks; bias by position), plus MAE, squared error, slopes, team goals, clean sheets, defcon and assists | `.venv/bin/python -W ignore -m fpl compare --set attack_ridge=16` |
 | Reuse an older API cache | add `--day YYYY-MM-DD` |
 | Tests | `.venv/bin/python -m pytest -q` |
 
@@ -44,9 +44,9 @@ The plan tries each Free Hit week as a separate solve and runs them in parallel;
 |---|---|
 | Fetch and cache the API | `fpl/api.py` |
 | Team attack and defence ratings from match xG (attack pulled harder towards average) | `fpl/teams.py` |
-| Player rates (form-weighted, pulled towards a price/position prior) and minutes (start chance shrunk towards the position's rate) | `fpl/players.py` |
+| Player rates (form-weighted, pulled towards a price/position prior; keepers' saves pulled much harder) and minutes (start chance shrunk towards the position's rate) | `fpl/players.py` |
 | Injury and suspension flags per gameweek | `fpl/availability.py` |
-| Monte Carlo of every fixture, scored with FPL's rules, bonus from simulated BPS | `fpl/simulate.py` |
+| Monte Carlo of every fixture (team goals and defensive contributions drawn slightly wider than Poisson; goals shared among the players on the pitch, own goals apart), scored with FPL's rules, bonus from simulated BPS | `fpl/simulate.py` |
 | Your free transfers, bank, chips left and selling prices | `fpl/state.py` |
 | Squad, XI, captain, transfers, Bench Boost and Free Hit over the horizon | `fpl/optimise.py`, `fpl/planner.py` |
 | Points against the field | `fpl/risk.py` |

@@ -156,7 +156,12 @@ def build_profiles(
     minutes_half_life: float,
     prior_nineties: float = PRIOR_NINETIES,
     start_prior: float = START_PRIOR,
+    defcon_prior: float = None,
+    saves_prior: float = None,
 ) -> dict:
+    """`defcon_prior` and `saves_prior`: pseudo-90s of prior for that rate only (spec D35
+    candidates 3 and 6); None uses `prior_nineties` like every other rate."""
+    own_prior = {"defcon": defcon_prior, "saves": saves_prior}
     team_xg = match_xg(ctx)
     start_base = start_base_rates(ctx)
     raw = {pid: raw_rates(ctx, p, rate_half_life, team_xg) for pid, p in ctx.players.items()}
@@ -172,8 +177,11 @@ def build_profiles(
         ]
         prior = _prior(peers, raw)
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
-        k = prior_nineties
-        rates = {key: (own[key] * nineties + prior[key] * k) / (nineties + k) for key in RATE_KEYS}
+        weight = lambda key: prior_nineties if own_prior.get(key) is None else own_prior[key]
+        rates = {
+            key: (own[key] * nineties + prior[key] * weight(key)) / (nineties + weight(key))
+            for key in RATE_KEYS
+        }
         minutes = minutes_model(
             ctx, player, minutes_half_life, start_prior, start_base.get(player.position)
         )

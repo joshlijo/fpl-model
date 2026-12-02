@@ -510,7 +510,7 @@ def test_compare_reports_the_a5_bar_measures():
     from fpl.projection import Settings
 
     out = compare_settings(_toy_season(), [5, 6], Settings(sims=500), {"attack_ridge": 8.0}, seeds=(12,))
-    assert {"corr", "mae", "corr_change", "mae_change", "slope", "team_slope", "assists"} <= set(out)
+    assert {"corr", "mae", "corr_change", "mae_change", "mse_change", "slope", "team_slope", "assists"} <= set(out)
 
 
 def test_assist_position_factor_uses_only_data_before_the_cutoff():
@@ -558,3 +558,144 @@ def test_free_hit_search_skips_the_wildcard_week():
     assert free_hit_options(problem) == [None, 13]
     plan, _ = solve_best_free_hit(problem, workers=1)
     assert 12 not in plan.free_hit_gws + plan.bench_boost_gws
+
+
+def test_negative_binomial_goals_keep_the_mean_and_widen_the_spread():
+    """Spec D35 candidate 1: same mean as Poisson, more zeros, P(0) matches the formula."""
+    from fpl.teams import draw_goals, p_zero
+
+    rng = np.random.default_rng(3)
+    lam = np.array([1.4])
+    poisson = draw_goals(lam, None, rng, 200_000)[0]
+    nb = draw_goals(lam, 4.0, rng, 200_000)[0]
+    assert abs(poisson.mean() - 1.4) < 0.02 and abs(nb.mean() - 1.4) < 0.02
+    assert nb.var() > poisson.var() + 0.3  # NB variance = mean + mean^2 / shape = 1.89
+    assert abs((poisson == 0).mean() - p_zero(1.4, None)) < 0.005
+    assert abs((nb == 0).mean() - p_zero(1.4, 4.0)) < 0.005
+    assert p_zero(1.4, 4.0) > p_zero(1.4, None)
+
+
+def test_compare_reports_the_d35_measures():
+    from fpl.backtest import compare_settings
+    from fpl.projection import Settings
+
+    out = compare_settings(_toy_season(), [5, 6], Settings(sims=500), {"goals_shape": 4.0}, seeds=(12,))
+    assert {"cs", "defcon", "saves", "p_zero", "goals", "team_parts"} <= set(out)
+    assert set(out["cs"]) == {"GKP", "DEF"}
+    assert len(out["p_zero"]) == 2 and len(out["goals"]) == 2  # predicted, actual
+
+
+def test_defcon_shape_adds_hits_above_the_mean_and_scale_moves_the_level():
+    """Spec D35 candidate 3: an NB defcon count with the same mean gives more threshold hits when
+    the threshold is above the mean; the scale multiplies the rate."""
+    from fpl.simulate import draw_counts
+
+    rng = np.random.default_rng(5)
+    rate = np.full((1, 1), 7.5)
+    frac = np.ones((1, 200_000))
+    poisson = draw_counts(rate * frac, None, rng)
+    nb = draw_counts(rate * frac, 15.0, rng)
+    assert abs(poisson.mean() - 7.5) < 0.03 and abs(nb.mean() - 7.5) < 0.03
+    assert (nb >= 10).mean() > (poisson >= 10).mean() + 0.01
+
+
+def test_bias_gate_fails_only_when_a_position_moves_away_from_zero_by_more_than_one_se():
+    """Spec D34 (revised 1 Dec 2026): MAE is replaced by a bias gate for A6."""
+    from fpl.backtest import bias_gate
+
+    before = {"GKP": (-0.30, 0.20), "DEF": (-0.05, 0.08)}
+    assert bias_gate(before, {"GKP": (-0.05, 0.2), "DEF": (0.02, 0.08)})  # |0.02| - |0.05| < 0
+    assert bias_gate(before, {"GKP": (0.10, 0.2), "DEF": (0.12, 0.08)})  # DEF 0.12 - 0.05 = 0.07 < 0.08
+    assert not bias_gate(before, {"GKP": (0.10, 0.2), "DEF": (0.15, 0.08)})  # DEF 0.10 > 0.08
+
+
+def test_defcon_prior_changes_only_the_defcon_shrinkage():
+    """Spec D35 candidate 3: defcon gets its own prior weight; other rates keep prior_nineties."""
+    from fpl.data import build_context
+    from fpl.players import build_profiles
+
+    ctx = build_context(_toy_season(), as_of_gw=7)
+    base = build_profiles(ctx, 6.0, 2.0, 4.0, 0.5)
+    light = build_profiles(ctx, 6.0, 2.0, 4.0, 0.5, defcon_prior=0.5)
+    pid = next(p for p in base if base[p].nineties > 1)
+    assert base[pid].rates["goal_share"] == light[pid].rates["goal_share"]
+    assert build_profiles(ctx, 6.0, 2.0, 4.0, 0.5, defcon_prior=4.0)[pid].rates == base[pid].rates
+    heavy = build_profiles(ctx, 6.0, 2.0, 4.0, 0.5, saves_prior=1e6)  # spec D35 candidate 6
+    assert heavy[pid].rates["defcon"] == base[pid].rates["defcon"]
+    assert heavy[pid].rates["goal_share"] == base[pid].rates["goal_share"]
+
+
+def test_goal_level_moves_the_league_rate_towards_actual_goals():
+    """Spec D35 candidate 4: with goal_level 1 the recency-weighted mean fitted rate equals the
+    weighted mean of actual goals (0: of the xG/goals blend); team strengths are unchanged."""
+    from fpl.data import build_context
+    from fpl.teams import fit_ratings
+    from fpl.weights import recency_weight
+
+    ctx = build_context(_toy_season(), as_of_gw=7)
+    base = fit_ratings(ctx, 8.0, 1.0, 0.7)
+    full = fit_ratings(ctx, 8.0, 1.0, 0.7, goal_level=1.0)
+    assert base.attack == full.attack and base.defence == full.defence and base.home == full.home
+    w_sum = rate_sum = goal_sum = 0.0
+    for f in ctx.fixtures:
+        if f.finished:
+            w = recency_weight(f.gw, ctx.as_of_gw, 8.0)
+            for team, opp, home, goals in ((f.home, f.away, True, f.home_goals), (f.away, f.home, False, f.away_goals)):
+                w_sum += w
+                rate_sum += w * full.expected_goals(team, opp, home)
+                goal_sum += w * goals
+    assert abs(rate_sum / w_sum - goal_sum / w_sum) < 1e-6
+
+
+def test_other_share_gives_players_everything_but_a_fixed_share():
+    """Spec D35 candidate 4: with other_share set, a missing starter's share goes to the players
+    on the pitch, and 'someone else' gets the fixed share."""
+    from fpl.simulate import goal_weights
+
+    w = np.array([[0.5, 0.0], [0.3, 0.3]])  # player 1 missing in sim 2
+    out = goal_weights(w, 0.04)
+    assert np.allclose(out.sum(axis=0), 1.0)
+    assert np.allclose(out[-1], 0.04)
+    assert np.isclose(out[1, 1], 0.96)
+    old = goal_weights(w, None)  # today's rule: other = max(0.05, 1 - sum)
+    assert np.isclose(old[-1, 1], 0.7)
+
+
+def test_measured_own_goal_share_uses_only_games_before_the_cutoff():
+    """Spec D35 candidate 4: the walk-forward own-goal share ignores later games."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.simulate import own_goal_share
+
+    raw = _toy_season()
+    share = own_goal_share(build_context(raw, as_of_gw=5))
+    later = copy.deepcopy(raw)
+    for rows in later["histories"].values():
+        for h in rows:
+            if h["round"] >= 5:
+                h["own_goals"] = 3
+    assert own_goal_share(build_context(later, as_of_gw=5)) == share
+    assert 0.0 <= share <= 1.0
+
+
+def test_ppg_weight_lifts_winning_teams_attack_using_only_past_results():
+    """Spec D37: attack gets weight x (points per game - league mean) from games before the cutoff."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.teams import fit_ratings
+
+    raw = _toy_season()
+    ctx = build_context(raw, as_of_gw=5)
+    base = fit_ratings(ctx, 8.0, 1.0, 0.7)
+    lifted = fit_ratings(ctx, 8.0, 1.0, 0.7, ppg_weight=0.2)
+    moved = {t: lifted.attack[t] - base.attack[t] for t in base.attack}
+    assert abs(sum(moved.values())) < 1e-9  # centred on the league mean
+    assert lifted.defence == base.defence
+    later = copy.deepcopy(raw)
+    for f in later["fixtures"]:
+        if f["event"] >= 5:
+            f.update(team_h_score=9, team_a_score=0)
+    again = fit_ratings(build_context(later, as_of_gw=5), 8.0, 1.0, 0.7, ppg_weight=0.2)
+    assert again.attack == lifted.attack

@@ -6,6 +6,32 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after D35 (1–2 Dec 2026)
+
+D35 is built and measured; the result and the D34 and D35 revisions are in the spec (A6: C6–C9, F26–F31, D34, D35). Not committed: A6 part 1 is one commit, made when Joshua asks.
+
+| Item | Value |
+|---|---|
+| Adopted (defaults) | `goals_shape` 20, `defcon_shape` 30, `other_share_measured` 1, `saves_prior` 32. |
+| Rejected | Ridge pairs (32 / 4 kept), goal-rate correction, Dixon–Coles (ρ 0.000, not built). |
+| Bar change (D34 revised) | MAE is no longer a gate: it rewards the median. Gates are correlation (GW8–12, ≥ −1 se, each seed) and bias by position (GW4–12, no position moves away from 0 by more than 1 se). `fpl compare` prints both. Check weeks are now 5 (`CHECK_WEEKS`). |
+| Target change (D35 revised) | GKP and DEF are judged by the slope among players who played and by bias, because the pool slopes come from absences the backtest can't see (F28). |
+| D35 v A5 | Correlation +0.0005 / +0.0001; squared error −0.016 / −0.015; bias GKP −0.32 → −0.28, DEF −0.06 → 0.00, MID −0.14 → −0.09, FWD −0.13 → −0.09. 36 tests pass. `docs/backtest-results.md` regenerated. |
+| D36–D38 (2 Dec) | No change adopted: no form beyond the 8-week rating, blend 0.7 is as good as any, points per game over-spreads attack from weight 0.2 (`ppg_weight` stays off), no per-team home effect yet. All to retest after GW19. Numbers in the spec. |
+| Next | A6 part 1 is complete and ready to commit when Joshua asks. Then A3 (the field, D21–D24), then part 2, then part 3. |
+
+## Update after A6 approval (1 Dec 2026)
+
+A6 (more features, 3 parts) is approved and written in the spec, but not committed: it goes in with part 1's commit (D33). Read A6 in the spec first: C1–C5, F18–F25, D33–D46.
+
+| Item | Value |
+|---|---|
+| GW13 | Decide at 22:00 IST on 1 Dec (deadline 00:00 IST). Search Brighton's pre-Bournemouth press conference for Vuskovic news. Rerun `fpl plan --refresh`; if FPL still shows 75% and the news is bad, add an override in `config.local.json` (never print it). Put the transfer and captain to Joshua as multiple choice. 1 Dec 10:15 plan: Ødegaard → Barnes, captain Barnes 5.5 (Rogers 5.3), Bench Boost GW14, Free Hit GW15. With attack ridge 16 or 8 it flips to Vuskovic → Hill, captain Rogers. Every option is within 1 point. |
+| GW13 decided (1 Dec, 22:20 IST) | Ødegaard → Barnes, captain Barnes, vice Rogers. XI 3-4-3 (Muharemović and Calvert-Lewin start; Groß and De Cuyper benched). No override: Hurzeler was "hopeful" on Vuskovic, and FPL showed 75%. 22:04 rerun: best 327.0, roll 326.0, every solve within 0.1%. Information-only check: Barnes ≥ Rogers on attack ridge 32/16/8. The 10:15 "captain Rogers" flip only came from a plan that didn't buy Barnes. |
+| D35 diagnosis | Done 1 Dec: clean sheets are under-predicted about 22% (a Poisson goals draw is too narrow). Attack ratings are too flat (1.87), defence slightly wide (0.81). Numbers are in the spec, D35. |
+| D35 next | Build the 6 candidates as settings, in order, and test each with `fpl compare` on 1 Dec data against the D34 bar. Joshua picks from multiple choice. |
+| Then | The rest of part 1 (D36–D38), then A3 (the field), then part 2, then part 3 (odds). |
+
 ## Update after A5 (30 Nov 2026)
 
 A5 (approved 30 Nov) is built, verified and committed (the commit after `4855a7a`). Details and numbers are in the spec, A5.
@@ -138,3 +164,4 @@ Isak, Wirtz and Evanilson came in about 3 pts per game under their actual scores
 | A3 | 27 Nov 2026 | Part 3 field from 1,000 managers near Joshua's rank: D21–D24; D9, D15 revised | approved (27 Nov 2026) |
 | A4 | 27 Nov 2026 | Part 2 result: D20 group not under-rated; start-chance shrinkage (D26) and point-source split kept (D25); D4, D15, D20 revised; Q4 answered | approved (27 Nov 2026) |
 | A5 | 30 Nov 2026 | Normal-week planner (D27–D29), team ratings F13 (D30), forward assists F14 (D31), order D32; D10, D15 revised | approved (30 Nov 2026) |
+| A6 | 1 Dec 2026 | More features in 3 parts: team ratings (D35–D38), player features (D39–D44), odds (D45); bar D34, order D46; A3 moves after A6 part 1 | approved (1 Dec 2026) |

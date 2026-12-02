@@ -12,7 +12,7 @@ from .scoring import (
     SAVES_PER_POINT,
     Scoring,
 )
-from .teams import TeamRatings
+from .teams import TeamRatings, draw_goals
 
 FULL_GAME = 90
 PARTIAL_START_MINUTES = 45
@@ -48,6 +48,26 @@ def _minutes(profile: Profile, available: float, rng, sims: int) -> np.ndarray:
     return np.where(cameo, min(m.cameo_minutes, LONG_PLAY_MINUTES - 1), mins)
 
 
+def draw_counts(mean, shape, rng) -> np.ndarray:
+    """Counts with the given means: Poisson if `shape` is None, else negative binomial with that
+    shape (gamma-scaled Poisson; spec D35 candidate 3, defcon counts are wider than Poisson)."""
+    if not shape:
+        return rng.poisson(mean)
+    return rng.poisson(mean * rng.gamma(shape, 1.0 / shape, np.shape(mean)))
+
+
+def goal_weights(w: np.ndarray, other_share) -> np.ndarray:
+    """Goal-share weights (players x sims) plus a last 'someone else' row. `other_share` None:
+    someone else gets max(OTHER_SHARE_FLOOR, 1 - sum), so a missing starter's share goes to
+    nobody. A number: someone else gets exactly that (own goals) and the players on the pitch
+    split the rest in proportion (spec D35 candidate 4)."""
+    total = w.sum(axis=0, keepdims=True)
+    if other_share is None:
+        return np.vstack([w, np.maximum(OTHER_SHARE_FLOOR, 1 - total)])
+    scaled = np.where(total > 0, w / np.maximum(total, 1e-12) * (1 - other_share), 0.0)
+    return np.vstack([scaled, np.where(total > 0, other_share, 1.0)])
+
+
 def _allocate(weights: np.ndarray, events: np.ndarray, rng) -> np.ndarray:
     """Share each sim's events out by weight; the last row is 'someone else'."""
     counts = np.zeros_like(weights)
@@ -65,6 +85,9 @@ class League:
     avg_goals: float
     assist_rate: float  # FPL assists per goal
     assist_factor: dict = None  # position -> multiplier on assist weights (spec D31)
+    defcon_shape: float = None  # spec D35 candidate 3: None = Poisson defcon counts
+    defcon_scale: float = 1.0  # spec D35 candidate 3: multiplier on the defcon rate
+    other_share: float = None  # spec D35 candidate 4: None = today's goal share-out
 
 
 def assist_position_factor(ctx: Context) -> dict:
@@ -101,16 +124,10 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
         w = base * factor * frac
         return np.vstack([w, np.full((1, sims), OTHER_SHARE_FLOOR)])
 
-    def shares(key, absolute):
-        w = np.array([p.rates[key] for p in profiles]).reshape(n, 1) * frac
-        other = np.full((1, sims), OTHER_SHARE_FLOOR)
-        if absolute:
-            other = np.maximum(other, 1 - w.sum(axis=0, keepdims=True))
-        return np.vstack([w, other])
-
     # Goal shares are absolute (they sum to about 1 across a side). FPL gives far more
     # assists than xA implies, so assist shares only rank who gets the assist.
-    goals = _allocate(shares("goal_share", True), goals_for, rng)
+    goal_w = np.array([p.rates["goal_share"] for p in profiles]).reshape(n, 1) * frac
+    goals = _allocate(goal_weights(goal_w, league.other_share), goals_for, rng)
     avg_goals, assist_rate = league.avg_goals, league.assist_rate
     assist_events = rng.binomial(goals_for, assist_rate)
     assists = _allocate(assist_shares(), assist_events, rng)
@@ -118,7 +135,8 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     clean = (mins >= LONG_PLAY_MINUTES) & (goals_against[None, :] == 0)
     rate = lambda key: np.array([p.rates[key] for p in profiles]).reshape(n, 1)
     saves = rng.poisson(rate("saves") * frac * lam_against / avg_goals) * (pos == 1)
-    defcon_hit = rng.poisson(rate("defcon") * frac) >= np.vectorize(DEFCON_THRESHOLD.get)(pos)
+    defcon_count = draw_counts(rate("defcon") * league.defcon_scale * frac, league.defcon_shape, rng)
+    defcon_hit = defcon_count >= np.vectorize(DEFCON_THRESHOLD.get)(pos)
     yellow = rng.random((n, sims)) < rate("yellows") * frac
 
     by_pos = lambda table: np.vectorize(table.get)(pos)
@@ -143,6 +161,13 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     return points.astype(float), bps, means
 
 
+def own_goal_share(ctx: Context) -> float:
+    """Own goals as a share of all goals before the cutoff (spec D35 candidate 4)."""
+    own = sum(r.get("own_goals", 0) for p in ctx.players.values() for r in p.history)
+    goals = sum((f.home_goals or 0) + (f.away_goals or 0) for f in ctx.fixtures if f.finished)
+    return own / goals if goals else OTHER_SHARE_FLOOR
+
+
 def league_assist_rate(ctx: Context) -> float:
     """FPL assists per goal so far this season (FPL is generous with assists)."""
     goals = sum(r["goals_scored"] for p in ctx.players.values() for r in p.history)
@@ -165,7 +190,8 @@ def add_bonus(points_list, bps_list):
 
 def simulate_gameweek(
     ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims,
-    bps_noise=BPS_NOISE, sources=None, assist_strength=1.0,
+    bps_noise=BPS_NOISE, sources=None, assist_strength=1.0, goals_shape=None,
+    defcon_shape=None, defcon_scale=1.0, other_share=None, other_share_measured=False,
 ):
     """player id -> points samples for this gameweek (players without a game get zeros).
     If `sources` is a dict, it is filled with player id -> mean points by source."""
@@ -173,14 +199,17 @@ def simulate_gameweek(
         {pos: f**assist_strength for pos, f in assist_position_factor(ctx).items()}
         if assist_strength else None
     )
-    league = League(float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx), factor)
+    league = League(
+        float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx), factor,
+        defcon_shape, defcon_scale, own_goal_share(ctx) if other_share_measured else other_share,
+    )
     samples = {}
     for fixture in ctx.fixtures_in(gw):
         lam = {
             fixture.home: ratings.expected_goals(fixture.home, fixture.away, True),
             fixture.away: ratings.expected_goals(fixture.away, fixture.home, False),
         }
-        goals = {team: rng.poisson(lam[team], sims) for team in lam}
+        goals = {team: draw_goals(lam[team], goals_shape, rng, sims)[0] for team in lam}
         points_list, bps_list, ids, means_list = [], [], [], []
         for team, opp in ((fixture.home, fixture.away), (fixture.away, fixture.home)):
             squad = [

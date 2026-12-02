@@ -8,12 +8,14 @@ from datetime import datetime
 from pathlib import Path
 
 from . import backtest, field
-from .api import fetch_all
+from .api import DATA_DIR, fetch_all
 from .data import build_context
 from .planner import run_normal, run_wildcard
+from .players import live_crowd
 from .projection import Settings, project
 from .report import render
 from .state import load_state
+from .takers import taker_changes
 
 ROOT = Path(__file__).resolve().parent.parent
 HORIZON_WEEKS = 8  # rolling horizon (spec D29)
@@ -62,7 +64,9 @@ def main() -> None:
         int(pid): {int(gw): chance for gw, chance in weeks.items()}
         for pid, weeks in config.get("overrides", {}).items()
     }
-    proj = project(ctx, gws, Settings(sims=args.sims), overrides)
+    crowd = live_crowd(raw["bootstrap"])  # spec D42: unflagged players, the window so far
+    changes = taker_changes(DATA_DIR, args.day or datetime.now().strftime("%Y-%m-%d"))  # spec D39
+    proj = project(ctx, gws, Settings(sims=args.sims), overrides, crowd=crowd, taker_changes=changes)
     state = load_state(ctx, raw, gws, config.get("state"))
     draft = config["draft"] if args.wildcard else None
     eo, field_size = (None, 0) if args.no_field else field.latest_field(raw, args.day)

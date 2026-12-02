@@ -49,8 +49,9 @@ def _chip_weeks(plan: Plan) -> str:
 def squad_table(ctx: Context, proj: Projection, plan: Plan, state: TeamState) -> list:
     gw = proj.gws[0]
     lines = [
-        f"| Pos | Player | Price | GW{gw} | GW{gw} range (10th–90th) | GW{gw}–{proj.gws[-1]} total | Role GW{gw} |",
-        "|---|---|---|---|---|---|---|",
+        f"| Pos | Player | Price | GW{gw} | GW{gw} range (10th–90th) | FPL's ep_next | GW{gw}–{proj.gws[-1]} total "
+        f"| Role GW{gw} |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     squad = sorted(plan.scoring_squads[gw], key=lambda p: (ctx.players[p].position, -proj.mean(p, gw)))
     boosted = gw in plan.bench_boost_gws
@@ -65,7 +66,8 @@ def squad_table(ctx: Context, proj: Projection, plan: Plan, state: TeamState) ->
         rng = f"{s.p10:.0f}–{s.p90:.0f}" if s else "–"
         lines.append(
             f"| {POSITION_NAMES[p.position]} | {_name(ctx, pid)} v {_opponents(ctx, p.team, gw)} "
-            f"| £{price:.1f}m | {proj.mean(pid, gw):.1f} | {rng} | {total:.1f} | {role} |"
+            f"| £{price:.1f}m | {proj.mean(pid, gw):.1f} | {rng} | {p.raw.get('ep_next') or '–'} | {total:.1f} "
+            f"| {role} |"
         )
     return lines
 
@@ -224,7 +226,10 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         "The planner score is expected points with later weeks discounted (×0.9 a week), minus hits "
         "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
         f"'vs best' compares GW{gw} on the same simulated matches. Scores within about 0.5 are a tie: "
-        "the solver stops within 0.1% of the best possible."
+        "the solver stops within 0.1% of the best possible. FPL's ep_next is shown for comparison "
+        "only; it isn't used (it has no history to test). This week's start chances use the net "
+        "transfers so far for players without injury news (spec D42). Rotation after short gaps "
+        "(festive fixtures, European weeks) isn't modelled yet (spec D41, deferred to GW19)."
     )
     timing = ", ".join(f"{k} {v:.0f} s" for k, v in sc.solve_seconds.items())
     plans = [("best", sc.best), *sc.alternatives.items(), ("draft", sc.draft), ("template", sc.template),

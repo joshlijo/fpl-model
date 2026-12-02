@@ -201,3 +201,43 @@ def _prior(peers: list, raw: dict) -> dict:
             total[key] += rates[key] * nineties
         weight += nineties
     return {key: total[key] / weight for key in RATE_KEYS}
+
+
+CROWD_MIN_OWNERS = 1000  # spec D42: below this, net transfers are too few to read
+
+
+def crowd_flow(balance: float, selected_after: float) -> float:
+    """Net transfers this window as a share of owners before it (spec D42), in [-1, 1]."""
+    owners = max(selected_after - balance, CROWD_MIN_OWNERS)
+    return max(-1.0, min(1.0, balance / owners))
+
+
+def live_crowd(bootstrap: dict) -> dict:
+    """Player id -> crowd flow for the open transfer window (the coming week), from bootstrap.
+    Only players with no injury flag or news: for flagged players the selling mostly repeats news
+    the flags already carry (Joshua, 2 Dec 2026)."""
+    total = bootstrap.get("total_players") or 0
+    out = {}
+    for e in bootstrap["elements"]:
+        if e.get("status") != "a" or e.get("news"):
+            continue
+        balance = e["transfers_in_event"] - e["transfers_out_event"]
+        selected = float(e["selected_by_percent"]) / 100 * total
+        out[e["id"]] = crowd_flow(balance, selected)
+    return out
+
+
+def with_crowd(profiles: dict, flow: dict, weight: float) -> dict:
+    """Profiles with start chances shifted on the logit scale by weight x flow (spec D42)."""
+    import math
+    from dataclasses import replace
+
+    out = dict(profiles)
+    for pid, f in flow.items():
+        prof = profiles.get(pid)
+        if prof is None or not f:
+            continue
+        p = min(max(prof.minutes.p_start, 1e-4), 1 - 1e-4)
+        shifted = 1 / (1 + math.exp(-(math.log(p / (1 - p)) + weight * f)))
+        out[pid] = replace(prof, minutes=replace(prof.minutes, p_start=shifted))
+    return out

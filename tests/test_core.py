@@ -768,3 +768,114 @@ def test_risk_setting_shields_or_chases_the_field_captain_and_keeps_the_score_in
     assert shield.captain[13] == 5 and chase.captain[13] != 5
     assert abs(shield.objective - plain.objective) < 1e-6 and abs(chase.objective - plain.objective) < 1e-6
     assert shield.risk_penalty / 0.1 < chase.risk_penalty / -0.1  # variance v field: 54 v 126
+
+
+def test_defcon_rises_under_pressure_and_with_less_of_the_ball():
+    """Spec D44: a defender's defcon hits rise with the opponent's expected goals (pressure > 0)
+    and fall with his own team's (own < 0); both 0 leaves today's model."""
+    from fpl.data import Player
+    from fpl.players import Minutes, Profile
+    from fpl.scoring import Scoring
+    from fpl.simulate import League, simulate_side
+
+    player = make_player(1, 2, team=1)
+    rates = dict(goal_share=0.0, assist_share=0.0, defcon=9.0, saves=0.0, bps_base=0.0, yellows=0.0)
+    prof = Profile(player, rates, Minutes(1.0, 1.0, 90.0, 0.0, 0.0), 10.0)
+    scoring = Scoring.from_bootstrap(BOOTSTRAP)
+    zeros = np.zeros(20_000, dtype=int)
+
+    def hits(lam_against, lam_for, pressure, own):
+        league = League(1.4, 0.7, None, None, 1.0, None, pressure, own)
+        rng = np.random.default_rng(3)
+        _, _, means = simulate_side(([prof], [1.0]), zeros, zeros, lam_against, league, scoring, rng,
+                                    20_000, lam_for=lam_for)
+        return means["defcon"][0]
+
+    assert hits(2.0, 1.4, 0.0, 0.0) == hits(1.4, 1.4, 0.0, 0.0)
+    assert hits(2.0, 1.4, 0.2, 0.0) > hits(1.4, 1.4, 0.2, 0.0) + 0.05
+    assert hits(1.4, 0.8, 0.0, -0.17) > hits(1.4, 2.0, 0.0, -0.17) + 0.05
+
+
+def test_crowd_shifts_only_the_coming_weeks_start_chance():
+    """Spec D42: heavy selling lowers the start chance, buying raises it, on the logit scale."""
+    from fpl.players import crowd_flow, with_crowd
+
+    assert crowd_flow(-500, 1500) == -0.25 and crowd_flow(10, 10) == 0.01  # owners floor 1,000
+    from fpl.players import Minutes, Profile
+
+    pid = 1
+    profiles = {pid: Profile(make_player(pid, 3, team=1), {}, Minutes(0.6, 0.9, 85.0, 0.3, 20.0), 5.0)}
+    base = profiles[pid].minutes.p_start
+    down = with_crowd(profiles, {pid: -0.5}, 2.0)[pid].minutes.p_start
+    up = with_crowd(profiles, {pid: 0.5}, 2.0)[pid].minutes.p_start
+    assert down < base < up and profiles[pid].minutes.p_start == base  # originals untouched
+
+
+def test_live_crowd_skips_players_with_injury_news():
+    """Spec D42 (Joshua, 2 Dec 2026): flagged players' news isn't counted twice."""
+    from fpl.players import live_crowd
+
+    e = lambda i, status, news, tin, tout: {"id": i, "status": status, "news": news, "transfers_in_event": tin,
+                                             "transfers_out_event": tout, "selected_by_percent": "10.0"}
+    boot = {"total_players": 100_000, "elements": [e(1, "a", "", 0, 5000), e(2, "d", "Knock - 75%", 0, 5000),
+                                                   e(3, "a", "Ankle - 75%", 0, 5000)]}
+    flows = live_crowd(boot)
+    assert set(flows) == {1} and abs(flows[1] - (-5000 / 15000)) < 1e-9
+
+
+def test_yellow_ban_risk_follows_the_five_by_nineteen_rule():
+    """Spec D43: on 4 yellows with q per match, the ban falls in match k+1 with chance
+    (1-q)^(k-1) q; nothing after the club's 19th match; 5+ yellows are left to the flags."""
+    import math
+    from types import SimpleNamespace
+
+    from fpl.availability import yellow_ban_risk
+    from fpl.data import Fixture
+    from fpl.players import Minutes, Profile
+
+    fixtures = [Fixture(i, gw, 1, 2, gw < 13, 0, 0) for i, gw in enumerate(range(1, 25))]
+    ctx = SimpleNamespace(as_of_gw=13, fixtures=fixtures, players={},
+                          team_matches_before=lambda t, gw: [f for f in fixtures if f.gw < gw])
+    q = 1 - math.exp(-0.4)
+    profiles = {}
+    for pid, yellows in ((1, 4), (2, 5), (3, 1)):
+        ctx.players[pid] = SimpleNamespace(team=1, history=[{"yellow_cards": yellows}])
+        profiles[pid] = Profile(ctx.players[pid], {"yellows": 0.4}, Minutes(1.0, 1.0, 90.0, 0.0, 0.0), 10.0)
+    risk = yellow_ban_risk(ctx, profiles, list(range(13, 25)))
+    assert 2 not in risk  # 5+ already: left to the flags
+    assert sum(risk[3].values()) < 0.25 < sum(risk[1].values())  # 1 yellow needs 4 more in 7 matches
+    assert abs(risk[1][14] - q) < 1e-9 and abs(risk[1][15] - (1 - q) * q) < 1e-9
+    assert max(risk[1]) == 20  # fifth yellow in match 19 (GW19) -> ban in GW20, nothing later
+
+
+def test_penalty_taker_change_is_read_from_snapshots_and_moves_a_fading_share(tmp_path):
+    """Spec D39: a change between daily snapshots moves the penalty share from old to new taker,
+    scaled by the share of the old taker's weighted history from before the change."""
+    import json
+    from types import SimpleNamespace
+
+    from fpl.players import Minutes, Profile
+    from fpl.takers import PENALTY_SHARE, apply_taker_changes, taker_changes
+
+    def snap(day, taker, gw):
+        (tmp_path / day).mkdir()
+        boot = {"events": [{"id": gw, "is_next": True}],
+                "elements": [{"id": 1, "team": 5, "penalties_order": 1 if taker == 1 else 2},
+                             {"id": 2, "team": 5, "penalties_order": 1 if taker == 2 else 2}]}
+        (tmp_path / day / "bootstrap-static.json").write_text(json.dumps(boot))
+    snap("2026-11-27", 1, 13)
+    snap("2026-12-01", 2, 13)
+    changes = taker_changes(tmp_path)
+    assert changes == {5: (1, 2, 13)}
+    assert taker_changes(tmp_path, until_day="2026-11-30") == {}
+
+    history = [{"round": r, "minutes": 90} for r in range(1, 13)]
+    ctx = SimpleNamespace(as_of_gw=13, players={1: SimpleNamespace(history=history)})
+    prof = lambda pid, share: Profile(make_player(pid, 4, 5), {"goal_share": share}, Minutes(1, 1, 90, 0, 0), 10.0)
+    moved = apply_taker_changes(ctx, {1: prof(1, 0.3), 2: prof(2, 0.1)}, changes, 6.0)
+    assert abs(moved[1].rates["goal_share"] - (0.3 - PENALTY_SHARE)) < 1e-9  # all history before GW13
+    assert abs(moved[2].rates["goal_share"] - (0.1 + PENALTY_SHARE)) < 1e-9
+    later = apply_taker_changes(SimpleNamespace(as_of_gw=19, players={1: SimpleNamespace(
+        history=history + [{"round": r, "minutes": 90} for r in range(13, 19)])}),
+        {1: prof(1, 0.3), 2: prof(2, 0.1)}, changes, 6.0)
+    assert 0 < 0.3 - later[1].rates["goal_share"] < PENALTY_SHARE  # fades as new weeks come in

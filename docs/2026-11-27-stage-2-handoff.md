@@ -6,6 +6,18 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## Update after A6 part 2 (2 Dec 2026)
+
+A3 is committed (`41864ad`). A6 part 2 is built, not committed. Details in the spec, D39–D44 and F32–F34.
+
+| Item | Value |
+|---|---|
+| Adopted | D42 crowd (`crowd_weight` 5; GW8–12 correlation +0.018, squared error −0.12; live: unflagged players only). D43 yellow-card bans (live). D39 penalty-taker changes from daily snapshots (live; Barnes +4.0 over GW13–20). |
+| Not adopted | D44 defcon by opponent (fails correlation; F32), D40 (closed: shares already cancel the opponent), D41 (deferred to GW19: no short gaps yet). |
+| Checks | 47 tests pass; `backtest-results.md` regenerated; full plan on 1 Dec data: every solve exact, 128 s. |
+| Retest after GW19 | D36, D37 (`ppg_weight`), D38, D41, D44 with F32, negative-binomial shapes. |
+| Next | Commit part 2 when Joshua asks. Then part 3 (odds, D45): source, terms and history put to Joshua first (Q10). |
+
 ## Update after A3 (2 Dec 2026)
 
 A6 part 1 is committed (`df8deec`). A3 (the field, D21–D24) is built and checked, not committed. Details in the spec, D21–D24.

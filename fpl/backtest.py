@@ -10,6 +10,7 @@ from statistics import mean, stdev
 import numpy as np
 
 from .data import build_context
+from .players import crowd_flow
 from .projection import Settings, project
 from .scoring import (
     DEFCON_THRESHOLD,
@@ -103,9 +104,22 @@ def attacker_group(ctx) -> set:
     return {pid for _, pid in sorted(ranked, reverse=True)[:GROUP_SIZE]}
 
 
+def week_crowd(raw: dict, gw: int) -> dict:
+    """Spec D42: each player's net transfers / owners in the window before week `gw`'s deadline.
+    The history row for `gw` holds that window's transfers, all made before the deadline."""
+    out = {}
+    for pid, rows in raw["histories"].items():
+        for h in rows:
+            if h["round"] == gw and "transfers_balance" in h:
+                out[pid] = crowd_flow(h["transfers_balance"], h["selected"])
+                break
+    return out
+
+
 def week_rows(raw: dict, gw: int, settings: Settings) -> list:
     ctx = build_context(raw, as_of_gw=gw)
-    proj = project(ctx, [gw], settings, use_flags=False)
+    crowd = week_crowd(raw, gw) if settings.crowd_weight else None
+    proj = project(ctx, [gw], settings, use_flags=False, crowd=crowd)
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
     group = attacker_group(ctx)
     rows = []
@@ -673,7 +687,7 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
             f"| `{name}` | {getattr(settings, name)} |"
             for name in (
                 *GRID, "start_prior", "goals_shape", "defcon_shape", "other_share_measured",
-                "saves_prior", "sims", "seed",
+                "saves_prior", "crowd_weight", "sims", "seed",
             )
         ],
     ]

@@ -88,6 +88,8 @@ class League:
     defcon_shape: float = None  # spec D35 candidate 3: None = Poisson defcon counts
     defcon_scale: float = 1.0  # spec D35 candidate 3: multiplier on the defcon rate
     other_share: float = None  # spec D35 candidate 4: None = today's goal share-out
+    defcon_pressure: float = 0.0  # spec D44: exponent on the opponent's expected goals / average
+    defcon_own: float = 0.0  # spec D44: exponent on the team's own expected goals / average
 
 
 def assist_position_factor(ctx: Context) -> dict:
@@ -106,7 +108,9 @@ def assist_position_factor(ctx: Context) -> dict:
     }
 
 
-def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, rng, sims, bps_noise=BPS_NOISE):
+def simulate_side(
+    side, goals_for, goals_against, lam_against, league, scoring, rng, sims, bps_noise=BPS_NOISE, lam_for=None,
+):
     """Points and BPS arrays for one team's players in one fixture, plus each player's mean
     points by source (spec D25)."""
     profiles, available = side
@@ -135,7 +139,12 @@ def simulate_side(side, goals_for, goals_against, lam_against, league, scoring, 
     clean = (mins >= LONG_PLAY_MINUTES) & (goals_against[None, :] == 0)
     rate = lambda key: np.array([p.rates[key] for p in profiles]).reshape(n, 1)
     saves = rng.poisson(rate("saves") * frac * lam_against / avg_goals) * (pos == 1)
-    defcon_count = draw_counts(rate("defcon") * league.defcon_scale * frac, league.defcon_shape, rng)
+    # Spec D44: more defensive actions under pressure and with less of the ball.
+    match = (lam_against / league.avg_goals) ** league.defcon_pressure
+    if lam_for is not None:
+        match *= (lam_for / league.avg_goals) ** league.defcon_own
+    defcon_mean = rate("defcon") * league.defcon_scale * match * frac
+    defcon_count = draw_counts(defcon_mean, league.defcon_shape, rng)
     defcon_hit = defcon_count >= np.vectorize(DEFCON_THRESHOLD.get)(pos)
     yellow = rng.random((n, sims)) < rate("yellows") * frac
 
@@ -192,6 +201,7 @@ def simulate_gameweek(
     ctx, gw, profiles, avail, ratings: TeamRatings, scoring, rng, sims,
     bps_noise=BPS_NOISE, sources=None, assist_strength=1.0, goals_shape=None,
     defcon_shape=None, defcon_scale=1.0, other_share=None, other_share_measured=False,
+    defcon_pressure=0.0, defcon_own=0.0,
 ):
     """player id -> points samples for this gameweek (players without a game get zeros).
     If `sources` is a dict, it is filled with player id -> mean points by source."""
@@ -202,6 +212,7 @@ def simulate_gameweek(
     league = League(
         float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx), factor,
         defcon_shape, defcon_scale, own_goal_share(ctx) if other_share_measured else other_share,
+        defcon_pressure, defcon_own,
     )
     samples = {}
     for fixture in ctx.fixtures_in(gw):
@@ -222,7 +233,8 @@ def simulate_gameweek(
                 continue
             side = (squad, [avail[p.player.id][gw] for p in squad])
             pts, bps, means = simulate_side(
-                side, goals[team], goals[opp], lam[opp], league, scoring, rng, sims, bps_noise
+                side, goals[team], goals[opp], lam[opp], league, scoring, rng, sims, bps_noise,
+                lam_for=lam[team],
             )
             points_list.append(pts)
             means_list.append(means)

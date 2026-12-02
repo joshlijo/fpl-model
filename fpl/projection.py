@@ -3,12 +3,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .availability import availability
+from .availability import availability, yellow_ban_risk
 from .data import Context
 from . import simulate, teams
-from .players import PRIOR_NINETIES, START_PRIOR, build_profiles
+from .players import PRIOR_NINETIES, START_PRIOR, build_profiles, with_crowd
 from .scoring import Scoring
 from .simulate import Summary, simulate_gameweek, summarise
+from .takers import apply_taker_changes
 from .teams import TeamRatings, fit_ratings
 
 
@@ -42,6 +43,13 @@ class Settings:
     # Spec D35 candidate 4 (adopted 1 Dec 2026): 'someone else' gets the own-goal share measured
     # before the cutoff and players on the pitch split the rest; it used to get about 11% v 4%.
     other_share_measured: float = 1.0
+    defcon_pressure: float = 0.0  # spec D44: defcon x (opponent's expected goals / average)^this
+    defcon_own: float = 0.0  # spec D44: defcon x (own expected goals / average)^this
+    # Spec D42 (adopted 2 Dec 2026): the coming week's start chance moves on the logit scale by this x
+    # net transfers / owners before the deadline (fitted 5.09). Live plans apply it to unflagged players.
+    crowd_weight: float = 5.0
+    yellow_bans: float = 1.0  # spec D43 (2 Dec 2026): 1 = chance of a 5-yellow ban lowers availability
+    penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
     sims: int = 10_000
     seed: int = 12
 
@@ -61,9 +69,12 @@ class Projection:
 
 
 def project(
-    ctx: Context, gws: list, settings: Settings, overrides: dict = None, use_flags: bool = True
+    ctx: Context, gws: list, settings: Settings, overrides: dict = None, use_flags: bool = True,
+    crowd: dict = None, taker_changes: dict = None,
 ) -> Projection:
-    """use_flags=False ignores today's injury flags (the backtest must not see them)."""
+    """use_flags=False ignores today's injury flags (the backtest must not see them). `crowd`:
+    player id -> net transfers / owners in the open window, used for the first week (spec D42).
+    `taker_changes`: team -> (old, new, gameweek) penalty-taker changes (spec D39, live only)."""
     rng = np.random.default_rng(settings.seed)
     scoring = Scoring.from_bootstrap(ctx.bootstrap)
     ratings = fit_ratings(
@@ -79,17 +90,26 @@ def project(
         settings.defcon_prior,
         settings.saves_prior,
     )
+    if use_flags and taker_changes and settings.penalty_moves:
+        profiles = apply_taker_changes(ctx, profiles, taker_changes, settings.rate_half_life)
     avail = {
         pid: availability(p, gws, ctx.bootstrap) if use_flags else {gw: 1.0 for gw in gws}
         for pid, p in ctx.players.items()
     }
+    if use_flags and settings.yellow_bans:  # spec D43: live plans only (no history to backtest)
+        for pid, by_gw in yellow_ban_risk(ctx, profiles, gws).items():
+            for gw, chance in by_gw.items():
+                avail[pid][gw] *= 1 - chance
     for pid, by_gw in (overrides or {}).items():
         avail[pid].update(by_gw)
     summaries, first_samples, sources = {}, {}, {}
+    first_profiles = (
+        with_crowd(profiles, crowd, settings.crowd_weight) if crowd and settings.crowd_weight else profiles
+    )
     for gw in gws:
         by_source = {}
         samples = simulate_gameweek(
-            ctx, gw, profiles, avail, ratings, scoring, rng, settings.sims, settings.bps_noise,
+            ctx, gw, first_profiles if gw == gws[0] else profiles, avail, ratings, scoring, rng, settings.sims, settings.bps_noise,
             sources=by_source,
             assist_strength=settings.assist_position_factor,
             goals_shape=settings.goals_shape,
@@ -97,6 +117,8 @@ def project(
             defcon_scale=settings.defcon_scale,
             other_share=settings.other_share,
             other_share_measured=bool(settings.other_share_measured),
+            defcon_pressure=settings.defcon_pressure,
+            defcon_own=settings.defcon_own,
         )
         for pid, sample in samples.items():
             summaries[pid, gw] = summarise(sample)

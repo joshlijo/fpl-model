@@ -49,7 +49,9 @@ The plan tries each Free Hit week as a separate solve and runs them in parallel;
 | Fetch and cache the API | `fpl/api.py` |
 | Team attack and defence ratings from match xG (attack pulled harder towards average) | `fpl/teams.py` |
 | Player rates (form-weighted, pulled towards a price/position prior; keepers' saves pulled much harder) and minutes (start chance shrunk towards the position's rate) | `fpl/players.py` |
-| Injury and suspension flags per gameweek | `fpl/availability.py` |
+| Injury and suspension flags per gameweek, and the chance of a five-yellow ban | `fpl/availability.py` |
+| This week's start chances nudged by net transfers (players without injury news) | `fpl/players.py` |
+| Penalty-taker changes read from the daily API snapshots | `fpl/takers.py` |
 | Monte Carlo of every fixture (team goals and defensive contributions drawn slightly wider than Poisson; goals shared among the players on the pitch, own goals apart), scored with FPL's rules, bonus from simulated BPS | `fpl/simulate.py` |
 | Your free transfers, bank, chips left and selling prices | `fpl/state.py` |
 | Squad, XI, captain, transfers, Bench Boost and Free Hit over the horizon | `fpl/optimise.py`, `fpl/planner.py` |

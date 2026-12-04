@@ -1,6 +1,8 @@
 # fpl-model
 
-Projects FPL points for every player and plans the squad, XI, captain, transfers and chips for one team. Data comes only from the public FPL API. The design and its numbered decisions are in `docs/2026-11-27-fpl-model-spec.md`.
+Projects FPL points for every player and plans the squad, XI, captain, transfers and chips for one team. Data comes from the public FPL API (plus bookmaker odds from football-data.co.uk, built but not used). The design and its numbered decisions are in `docs/2026-11-27-fpl-model-spec.md`.
+
+This is a personal project. It is not affiliated with or endorsed by the Premier League or Fantasy Premier League. Projections are estimates, not advice.
 
 ## Set up
 
@@ -63,3 +65,7 @@ The plan tries each Free Hit week as a separate solve and runs them in parallel;
 | Backtest and tuning | `fpl/backtest.py` |
 
 The `-W ignore` hides spurious floating-point warnings that numpy 2.0 prints on macOS's Accelerate library; the results are finite (checked).
+
+## Licence
+
+MIT. See `LICENSE`.

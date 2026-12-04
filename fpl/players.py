@@ -10,6 +10,7 @@ PRIOR_NINETIES = 4.0  # how many 90s of evidence the price/position prior is wor
 START_PRIOR = 0.5  # pseudo-games pulling the start chance towards the position's rate (spec D26)
 PRICE_BAND = 1.0  # prior uses players within £1.0m of this price
 STARTER_MINUTES = 60
+MIN_TEAM_XG = 0.01  # below this, no team xG stands behind a player's minutes and his shares are meaningless
 RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows")
 # BPS awarded per event, used to strip events out of a player's base BPS rate.
 BPS_GOAL = {1: 12, 2: 12, 3: 18, 4: 24}
@@ -174,9 +175,14 @@ def build_profiles(
             if q.position == player.position
             and abs(q.price - player.price) <= PRICE_BAND
             and raw[q.id][1] > 1
+            and raw[q.id][0]["team_xg"] >= MIN_TEAM_XG
         ]
         prior = _prior(peers, raw)
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
+        if sums["team_xg"] < MIN_TEAM_XG:
+            # his minutes are all in matches with no team xG (a result not yet in the data):
+            # xG / team xG would be xG / 1e-6, so his shares fall back to the prior
+            own = {**own, "goal_share": prior["goal_share"], "assist_share": prior["assist_share"]}
         weight = lambda key: prior_nineties if own_prior.get(key) is None else own_prior[key]
         rates = {
             key: (own[key] * nineties + prior[key] * weight(key)) / (nineties + weight(key))

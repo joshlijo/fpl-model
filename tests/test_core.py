@@ -909,3 +909,36 @@ def test_odds_rows_map_to_fpl_fixtures_and_unknown_names_fail():
         assert False, "an unknown team must fail loudly"
     except ValueError:
         pass
+
+
+def test_a_match_with_a_provisional_result_counts_as_played():
+    """FPL keeps `finished` False until bonus is confirmed; the score and xG are already real."""
+    from fpl.data import build_context
+
+    raw = _toy_season()
+    for f in raw["fixtures"]:
+        if f["event"] == 6:
+            f.update(finished=False, finished_provisional=True)
+    ctx = build_context(raw)
+    assert all(f.finished for f in ctx.fixtures if f.gw == 6)
+
+
+def test_a_player_whose_only_match_has_no_team_xg_gets_the_prior_not_a_huge_share():
+    """Saliba, 4 Dec 2026: one 90 in a match missing from the team xG divided his xG by 1e-6
+    (goal share 42,193) and made him the captain pick."""
+    from fpl.data import build_context
+    from fpl.players import build_profiles
+    from fpl.projection import Settings
+
+    raw = _toy_season()
+    for f in raw["fixtures"]:
+        if f["event"] == 6:
+            f.update(finished=False)  # no result yet, so no team xG for the match
+    raw["histories"][4] = [row for row in raw["histories"][4] if row["round"] == 6]
+    settings = Settings()
+    profiles = build_profiles(
+        build_context(raw), settings.rate_half_life, settings.minutes_half_life,
+        settings.prior_nineties, settings.start_prior,
+    )
+    assert profiles[4].rates["goal_share"] < 1.0
+    assert profiles[4].rates["assist_share"] < 1.0

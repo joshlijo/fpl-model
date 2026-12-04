@@ -91,7 +91,8 @@ def build_context(raw: dict, as_of_gw: int = 0) -> Context:
             gw=f["event"],
             home=f["team_h"],
             away=f["team_a"],
-            finished=bool(f["finished"]) and _before(f, as_of),
+            # FPL keeps `finished` False until bonus is confirmed, but the score and xG are real
+            finished=bool(f["finished"] or f.get("finished_provisional")) and _before(f, as_of),
             home_goals=f["team_h_score"] if _before(f, as_of) else None,
             away_goals=f["team_a_score"] if _before(f, as_of) else None,
         )

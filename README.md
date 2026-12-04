@@ -29,7 +29,7 @@ Create `config.local.json` (git-ignored):
 
 | What | Command |
 |---|---|
-| Plan the next 8 gameweeks from your current squad (writes `reports/gw<N>-plan.md`, about 1.5 min) | `.venv/bin/python -W ignore -m fpl plan` |
+| Plan the next 8 gameweeks from your current squad (writes `reports/gw<N>-plan.md`, about 2 min) | `.venv/bin/python -W ignore -m fpl plan` |
 | Plan a wildcard week (free squad, compared with `draft`) | `.venv/bin/python -W ignore -m fpl plan --wildcard` |
 | Plan with fresh data | `.venv/bin/python -W ignore -m fpl plan --refresh` |
 | Plan with risk against the field this week (0 = expected points; above 0 shields, below 0 chases; normal weeks only) | `.venv/bin/python -W ignore -m fpl plan --risk 0.02` |
@@ -42,7 +42,7 @@ Create `config.local.json` (git-ignored):
 
 `fpl plan` also fetches the field sample's picks from the latest gameweek (about 1,000 requests, roughly 6 minutes the first time each week; `--no-field` skips it). The report then shows each plan's spread and chance against the field, and a lower-risk plan.
 
-The plan tries each Free Hit week as a separate solve and runs them in parallel; a normal-week plan takes about 1.5 minutes on 10 cores. Chips are planned only when their window ends inside the 8-week horizon.
+The plan tries each Free Hit week as a separate solve and runs them in parallel; a normal-week plan takes about 2 minutes on 10 cores. Chips are planned only when their window ends inside the 8-week horizon. The report prices each Free Hit week and each Bench Boost week as a full solve, with what the bench adds that week; the planner counts later weeks at 0.9 times the week before (`WEEK_DECAY`), which favours early chip weeks, so weeks within about 2 points of the best are close calls.
 
 ## How it works
 

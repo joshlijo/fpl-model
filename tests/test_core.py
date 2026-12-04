@@ -942,3 +942,50 @@ def test_a_player_whose_only_match_has_no_team_xg_gets_the_prior_not_a_huge_shar
     )
     assert profiles[4].rates["goal_share"] < 1.0
     assert profiles[4].rates["assist_share"] < 1.0
+
+
+def test_bench_boost_uplift_is_what_the_four_benched_players_add():
+    """The bench's expected points in a Bench Boost week: all 15 minus the best legal XI."""
+    from fpl.optimise import Plan, bench_uplift
+
+    gws = [14]
+    players, ev, cost, owned = _toy_normal(gws)
+    values = [5, 1] + [4, 4, 4, 2, 1] + [4, 4, 3, 2, 1] + [4, 3, 1]  # GKP, DEF, MID, FWD
+    for pid, value in zip(owned, values):
+        ev[pid, 14] = float(value)
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0)
+    plan = Plan(objective=0.0, squads={14: list(owned)}, bench_boost_gws=[14])
+    # best XI keeps GK 5, DEF 4,4,4,2, MID 4,4,3,2, FWD 4,3; the bench is GK 1, DEF 1, MID 1, FWD 1
+    assert bench_uplift(plan, problem) == 4.0
+    assert bench_uplift(Plan(objective=0.0, squads={14: list(owned)}), problem) is None
+
+
+def test_bench_boost_timing_prices_each_week_and_shows_what_the_bench_adds():
+    from fpl.optimise import bench_boost_timing
+
+    gws = [13, 14, 15]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=1.0, others_ev={13: 0.1, 14: 0.1, 15: 0.1})
+    for pid in owned:
+        ev[pid, 14] = 5.0  # a week when even the four benched players are worth 5 each
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                      free_transfers=1, chip_windows={"bboost": [set(gws)], "freehit": []})
+    timing = bench_boost_timing(problem, workers=1)
+    assert set(timing) == {None, 13, 14, 15}
+    assert max(timing, key=lambda week: timing[week][0]) == 14
+    assert timing[None][1] is None
+    assert np.isclose(timing[14][1], 20.0)
+    assert np.isclose(timing[13][1], 4.0)
+
+
+def test_bench_boost_table_marks_the_best_week_and_skips_when_there_is_nothing_to_compare():
+    from fpl.planner import Scenarios
+    from fpl.report import bench_boost_lines
+
+    sc = Scenarios(best=None, bench_boost_scores={None: (10.0, None), 14: (12.0, 20.0), 16: (11.5, 15.0)})
+    text = "\n".join(bench_boost_lines(sc))
+    assert "## Bench Boost timing" in text
+    assert "| GW14 | 12.0 | +0.0 | 20.0 |" in text
+    assert "| GW16 | 11.5 | -0.5 | 15.0 |" in text
+    assert "| none | 10.0 | -2.0 | – |" in text
+    assert bench_boost_lines(Scenarios(best=None, bench_boost_scores={None: (10.0, None)})) == []
+    assert bench_boost_lines(Scenarios(best=None)) == []

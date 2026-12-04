@@ -1,6 +1,6 @@
 """Write the plan as a Markdown report (spec D14, revised by A5: D29)."""
 from .data import Context
-from .optimise import CHIP_NAMES, Plan
+from .optimise import CHIP_NAMES, WEEK_DECAY, Plan
 from .planner import LOWER_RISK, Scenarios
 from .prices import price_watch
 from .projection import Projection
@@ -184,6 +184,22 @@ def free_hit_lines(sc: Scenarios) -> list:
             *lines, ""]
 
 
+def bench_boost_lines(sc: Scenarios) -> list:
+    if len(sc.bench_boost_scores) <= 1:
+        return []
+    best = max(score for score, _ in sc.bench_boost_scores.values())
+    lines = ["| Bench Boost week | Planner score | vs best | Bench adds (expected pts) |", "|---|---|---|---|"]
+    for week, (score, uplift) in sc.bench_boost_scores.items():
+        label = "none" if week is None else f"GW{week}"
+        adds = "–" if uplift is None else f"{uplift:.1f}"
+        lines.append(f"| {label} | {score:.1f} | {score - best:+.1f} | {adds} |")
+    return ["## Bench Boost timing", "",
+            "Each option solved in full (transfers and Free Hit free). The planner counts each later "
+            f"week at {WEEK_DECAY} times the week before, which favours early weeks; the last column is "
+            "not discounted. Weeks within about 2 points of the best are close calls, not clear wins.", "",
+            *lines, ""]
+
+
 def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, generated: str,
            draft: list = None, eo: dict = None, risk: float = 0.0, field_size: int = 0) -> str:
     gw = proj.gws[0]
@@ -259,6 +275,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         *captain_table(ctx, proj, best, eo),
         "",
         *free_hit_lines(sc),
+        *bench_boost_lines(sc),
         "## Price changes tonight",
         "",
         *price_lines(ctx, best, state, gw),

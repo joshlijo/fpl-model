@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from .data import Context
-from .optimise import Plan, Problem, solve_best_free_hit
+from .optimise import Plan, Problem, bench_boost_timing, solve_best_free_hit
 from .projection import Projection
 from .state import TeamState
 
@@ -28,6 +28,7 @@ class Scenarios:
     fewest_changes: dict = field(default_factory=dict)  # wildcard mode: changes -> Plan
     solve_seconds: dict = field(default_factory=dict)  # label -> seconds
     free_hit_scores: dict = field(default_factory=dict)  # Free Hit week (None = none) -> score
+    bench_boost_scores: dict = field(default_factory=dict)  # Bench Boost week (None = none) -> (score, bench adds)
 
 
 def build_problem(ctx: Context, proj: Projection, state: TeamState, include=(), **extra) -> Problem:
@@ -85,6 +86,9 @@ def run_normal(ctx: Context, proj: Projection, state: TeamState, eo: dict = None
                 sc, name,
                 build_problem(ctx, proj, state, start_squad=squad, force_chips={gw: name}, **extra),
             )
+    start = time.time()
+    sc.bench_boost_scores = bench_boost_timing(build_problem(ctx, proj, state, start_squad=squad, **extra))
+    sc.solve_seconds["bench boost timing"] = time.time() - start
     if eo is not None and risk < LOWER_RISK:
         sc.alternatives["Lower-risk plan"] = _timed(
             sc, "lower risk",

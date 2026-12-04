@@ -316,6 +316,58 @@ def solve_best_free_hit(problem: Problem, workers: int = None) -> tuple:
     return best, scores
 
 
+def bench_uplift(plan: Plan, problem: Problem):
+    """What Bench Boost adds in its week: the expected points of all 15 minus the best legal XI
+    (captain left out of both). None if the plan plays no Bench Boost."""
+    if not plan.bench_boost_gws:
+        return None
+    gw = plan.bench_boost_gws[0]
+    position = {p.id: p.position for p in problem.players}
+    values = {
+        pos: sorted((problem.ev.get((pid, gw), 0.0) for pid in plan.squads[gw] if position[pid] == pos),
+                    reverse=True)
+        for pos in SQUAD
+    }
+    best = 0.0
+    for defenders in range(FORMATION[2][0], FORMATION[2][1] + 1):
+        for midfielders in range(FORMATION[3][0], FORMATION[3][1] + 1):
+            forwards = XI - 1 - defenders - midfielders
+            if not FORMATION[4][0] <= forwards <= FORMATION[4][1]:
+                continue
+            if len(values[2]) < defenders or len(values[3]) < midfielders or len(values[4]) < forwards:
+                continue
+            best = max(best, values[1][0] + sum(values[2][:defenders]) + sum(values[3][:midfielders])
+                       + sum(values[4][:forwards]))
+    return sum(sum(v) for v in values.values()) - best
+
+
+def bench_boost_options(problem: Problem) -> list:
+    """Bench Boost weeks to try: None (no Bench Boost) and each allowed week."""
+    windows = _windows(problem, wildcard=not problem.start_squad)["bboost"]
+    weeks = sorted(set().union(*windows)) if windows else []
+    return [None] + [w for w in weeks if w in problem.gws and w not in problem.no_chips]
+
+
+def bench_boost_timing(problem: Problem, workers: int = None) -> dict:
+    """Bench Boost week (None = none) -> (planner score, what the bench adds that week). Each
+    option is solved in full, with transfers and the Free Hit left open (the same idea as the
+    Free Hit timing)."""
+    windows = _windows(problem, wildcard=not problem.start_squad)
+    options = bench_boost_options(problem)
+    if len(options) == 1:
+        return {}
+    timing = {}
+    for week in options:
+        if week is None:
+            variant = replace(problem, chip_windows={**windows, "bboost": []})
+        else:
+            variant = replace(problem, chip_windows=windows,
+                              force_chips={**problem.force_chips, week: "bboost"})
+        plan, _ = solve_best_free_hit(variant, workers)
+        timing[week] = (plan.objective, bench_uplift(plan, variant))
+    return timing
+
+
 def _solve_or_none(problem: Problem):
     """A forced Free Hit week can be infeasible (e.g. no squad fits); skip it, don't fail."""
     try:

@@ -25,10 +25,14 @@ LAST_GW = 38
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check"])
+    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check", "replay", "diagnose"])
+    parser.add_argument("what", nargs="?", default="", help="diagnose: bench, chips or prices (spec A7)")
     parser.add_argument("--refresh", action="store_true", help="refetch today's data")
     parser.add_argument("--sims", type=int, default=Settings.sims)
     parser.add_argument("--day", default="", help="use the API cache of this date (YYYY-MM-DD)")
+    parser.add_argument("--horizon", type=int, default=0, help="backtest: score K-week sums instead (spec D50)")
+    parser.add_argument("--manager", default="both", choices=["model", "form", "both"], help="replay: who to replay")
+    parser.add_argument("--first", type=int, default=backtest.FIRST_GW, help="replay: first gameweek")
     parser.add_argument("--tune", action="store_true", help="backtest: also tune settings (D17, D18)")
     parser.add_argument(
         "--wildcard", action="store_true",
@@ -61,6 +65,12 @@ def main() -> None:
         return
     if args.command == "compare":
         run_compare(raw, args)
+        return
+    if args.command == "replay":
+        run_replay(raw, args)
+        return
+    if args.command == "diagnose":
+        run_diagnose(raw, args)
         return
     if args.command == "field-check":
         run_field_check(raw, args)
@@ -105,6 +115,104 @@ def run_compare(raw: dict, args) -> None:
     print(backtest.format_comparison(changes, out))
 
 
+REPLAY_SIMS = 2000  # replay solves a plan a week, so fewer simulations than a normal run
+
+
+def run_replay(raw: dict, args) -> None:
+    """Spec D51: replay the planner from `--first`; `--set` takes Settings or Problem fields (D53)."""
+    from dataclasses import fields, replace
+
+    from .optimise import Problem
+    from .replay import compare_replays, replay
+
+    settings, planner = Settings(sims=REPLAY_SIMS if args.sims == Settings.sims else args.sims), {}
+    horizon = args.horizon or HORIZON_WEEKS
+    problem_fields = {f.name for f in fields(Problem)}
+    for item in args.set:
+        name, value = item.split("=", 1)
+        if name == "horizon":  # the planning horizon in weeks, tested against HORIZON_WEEKS
+            horizon = int(value)
+        elif name in problem_fields:
+            planner[name] = float(value)
+        elif name in ("seed", "sims"):
+            settings = replace(settings, **{name: int(value)})
+        else:
+            settings = replace(settings, **{name: None if value == "none" else float(value)})
+    last = build_context(raw).as_of_gw - 1
+    managers = ["model", "form"] if args.manager == "both" else [args.manager]
+    results = {m: replay(raw, args.first, last, m, settings, horizon, planner)
+               for m in managers}
+    actual = {r["event"]: r["points"] - r["event_transfers_cost"] for r in raw["entry_history"]["current"]}
+    for m, r in results.items():
+        if not r.optimal:
+            print(f"WARNING: a {m} solve stopped at its time limit; its numbers are not exact")
+    print("| GW | " + " | ".join(f"{m} net" for m in managers) + " | Joshua (with chips, information only) |")
+    print("|---|" + "---|" * (len(managers) + 1))
+    for i, gw in enumerate(range(args.first, last + 1)):
+        cells = " | ".join(f"{results[m].weekly_net()[i]:.0f}" for m in managers)
+        print(f"| {gw} | {cells} | {actual.get(gw, float('nan'))} |")
+    print("| Total | " + " | ".join(f"{results[m].net:.0f}" for m in managers)
+          + f" | {sum(actual.get(g, 0) for g in range(args.first, last + 1))} |")
+    if len(managers) == 2:
+        diff, se = compare_replays(results["model"], results["form"])
+        print(f"\nModel minus form: {diff:+.2f} ± {se:.2f} points a week over {last - args.first + 1} weeks")
+    if args.set and "model" in results:  # paired against the same replay with default settings
+        default = replay(raw, args.first, last, "model", Settings(sims=settings.sims, seed=settings.seed),
+                         args.horizon or HORIZON_WEEKS)
+        diff, se = compare_replays(results["model"], default)
+        print(f"\nWith {args.set} minus defaults: {diff:+.2f} ± {se:.2f} points a week, net {results['model'].net:.0f} v {default.net:.0f}")
+
+
+def run_diagnose(raw: dict, args) -> None:
+    """Spec D52, D54, D55: read-only numbers; `bench` and `chips` use the last `plan` run's projection."""
+    from . import diagnose
+
+    ctx = build_context(raw)
+    if args.what == "prices":
+        rows = diagnose.price_flow_table(raw)
+        print("| Crowd flow before the deadline | Player-weeks | Price change before (0.1m) | Price change after (0.1m) | Share that moved after |")
+        print("|---|---|---|---|---|")
+        for label, n, same, after, moved in diagnose.summarise_price_flow(rows):
+            print(f"| {label} | {n} | {same:+.2f} | {after:+.2f} | {moved:.0%} |")
+        return
+    saved = ROOT / "data" / f"gw{ctx.as_of_gw}-scenarios.pkl"
+    if not saved.exists():
+        raise SystemExit(f"no {saved.name}: run `fpl plan` first")
+    with open(saved, "rb") as handle:
+        proj, scenarios, state = pickle.load(handle)
+    gw, best = proj.gws[0], scenarios.best
+    if args.what == "bench":
+        starters = best.starters[gw]
+        bench = [p for p in best.scoring_squads[gw] if p not in starters]
+        out = diagnose.bench_vice_value(
+            proj.samples, starters, bench, best.captain[gw], {p: q.position for p, q in ctx.players.items()}
+        )
+        print(f"GW{gw} best plan, points a week: auto-subs add {out['autosub']:.2f}, the vice-captain adds "
+              f"{out['vice']:.2f}; the planner values the bench at {out['planner_assumes']:.2f} "
+              "(a player 'did not play' when his simulated points are 0)")
+    elif args.what == "chips":
+        from .optimise import bench_boost_timing, solve_best_free_hit
+        from .planner import build_problem
+        from .state import load_state
+
+        chips = {
+            name: [[w["start_event"], w["stop_event"]] for w in raw["bootstrap"].get("chips", [])
+                   if w["name"] == name and w["start_event"] > gw]
+            for name in ("bboost", "freehit")
+        }
+        later = load_state(ctx, raw, proj.gws, {"chips": chips})
+        problem = build_problem(ctx, proj, later, start_squad=tuple(later.squad))
+        plan, free_hit = solve_best_free_hit(problem)
+        print(f"Second-half chip windows {chips}, plan GW{proj.gws[0]}–{proj.gws[-1]}")
+        print("Free Hit week -> planner score:", {w: round(v, 1) for w, v in free_hit.items()})
+        print("Bench Boost week -> (planner score, what the bench adds):",
+              {w: (round(v[0], 1), None if v[1] is None else round(v[1], 1))
+               for w, v in bench_boost_timing(problem).items()})
+        print("Triple Captain adds, by week:", {w: round(v, 1) for w, v in diagnose.triple_captain_table(plan, proj).items()})
+    else:
+        raise SystemExit("diagnose bench | chips | prices")
+
+
 FIELD_CHECK_FIRST_GW = 9  # spec D23, GW9 onwards (Joshua, 2 Dec 2026: GW9-12 on 1 Dec data)
 
 
@@ -120,6 +228,12 @@ def run_backtest(raw: dict, args) -> None:
     settings = Settings(sims=args.sims)
     upcoming = build_context(raw).as_of_gw
     gws = list(range(backtest.FIRST_GW, upcoming))
+    if args.horizon:  # spec D50: print only, never overwrite the results file
+        from .horizon import format_horizon, run_horizon
+
+        ks = sorted({1, 4, 8, args.horizon})
+        print(format_horizon({k: run_horizon(raw, gws, k, settings) for k in ks}))
+        return
     rows = backtest.run(raw, gws, settings)
     team_rows = backtest.run_teams(raw, gws, settings)
     verdicts = backtest.tune(raw, gws, settings) if args.tune else None

@@ -66,6 +66,10 @@ class Problem:
     risk: float = 0.0
     field_eo: dict = None  # pid -> effective ownership in the field sample (spec D22)
     variance: dict = None  # pid -> variance of the first week's points
+    # Spec D53 (A7): the planner's constants as settings, so the replay can vary them.
+    week_decay: float = WEEK_DECAY
+    transfer_friction: float = TRANSFER_FRICTION
+    bench_weight: float = BENCH_WEIGHT
 
 
 @dataclass
@@ -213,6 +217,12 @@ def solve(problem: Problem) -> Plan:
             constrain({tin[p, w]: 1, tout[p, w]: 1}, 0, 1)
         moves = {tin[p, w]: 1 for p in P}
         constrain({**moves, hits[w]: -1, ft[w]: -1}, -np.inf, 0)
+        # Spec D56 (F41): hits are exactly max(0, moves - free transfers), so a plan can't pay 4
+        # points to buy a free transfer for next week. `over` = 1 when moves exceed the free ones.
+        over = v.add()  # must stay integer: a fraction would let `hits` exceed moves - free transfers
+        constrain({hits[w]: 1, over: -SQUAD_SIZE}, -np.inf, 0)
+        constrain({hits[w]: 1, **{k: -1 for k in moves}, ft[w]: 1, over: SQUAD_SIZE}, -np.inf, SQUAD_SIZE)
+        constrain({**moves, ft[w]: -1, over: -SQUAD_SIZE}, -np.inf, 0)
         if w in problem.no_moves:
             constrain(moves, 0, 0)
         if w in allowed["freehit"]:  # the real squad stands still in a Free Hit week
@@ -234,13 +244,13 @@ def solve(problem: Problem) -> Plan:
 
     objective = np.zeros(v.size)
     for i, w in enumerate(G):
-        decay = WEEK_DECAY**i
+        decay = problem.week_decay**i
         for p in P:
             ev = problem.ev.get((p, w), 0.0) * decay
-            objective[s[p, w]] -= ev * (1 - BENCH_WEIGHT)
-            objective[z[p, w]] -= ev * BENCH_WEIGHT
+            objective[s[p, w]] -= ev * (1 - problem.bench_weight)
+            objective[z[p, w]] -= ev * problem.bench_weight
             objective[c[p, w]] -= ev
-            objective[b[p, w]] -= ev * (1 - BENCH_WEIGHT)
+            objective[b[p, w]] -= ev * (1 - problem.bench_weight)
         if i == 0 and problem.risk and problem.field_eo is not None:
             # multiplier m = s + c + b (they can't overlap), so m^2 = s + 3c + b and
             # (m - e)^2 = (1 - 2e)s + (3 - 2e)c + (1 - 2e)b + e^2 (the constant is left out).
@@ -253,7 +263,7 @@ def solve(problem: Problem) -> Plan:
         if w in hits:
             objective[hits[w]] += HIT_COST * decay
             for p in P:
-                objective[tin[p, w]] += TRANSFER_FRICTION * decay
+                objective[tin[p, w]] += problem.transfer_friction * decay
 
     r_idx, c_idx, values = [], [], []
     for r, coeffs in enumerate(rows):

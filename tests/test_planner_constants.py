@@ -1,0 +1,59 @@
+"""Spec D53 (planner constants as settings) and D56 (the free-transfer roll-over)."""
+import pytest
+
+from test_core import _toy_normal
+
+from fpl.optimise import BENCH_WEIGHT, TRANSFER_FRICTION, WEEK_DECAY, Problem, solve
+
+
+def _problem(gws, start_ev=1.0, others_ev=None, **kw):
+    players, ev, cost, owned = _toy_normal(gws, start_ev=start_ev, others_ev=others_ev)
+    return Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                   free_transfers=1, chip_windows={}, **kw)
+
+
+def test_defaults_leave_the_plan_unchanged():
+    base = solve(_problem([13, 14], others_ev={13: 5.0, 14: 5.0}))
+    explicit = solve(_problem([13, 14], others_ev={13: 5.0, 14: 5.0}, week_decay=WEEK_DECAY,
+                              transfer_friction=TRANSFER_FRICTION, bench_weight=BENCH_WEIGHT))
+    assert explicit.objective == base.objective and explicit.squads == base.squads
+
+
+def test_week_decay_zero_ignores_later_weeks():
+    two = solve(_problem([13, 14], others_ev={13: 3.0, 14: 9.0}, week_decay=0.0))
+    one = solve(_problem([13], others_ev={13: 3.0}))
+    assert two.objective == pytest.approx(one.objective, rel=1e-3)
+
+
+def test_bench_weight_raises_the_value_of_bench_points():
+    low = solve(_problem([13], bench_weight=0.05)).objective
+    high = solve(_problem([13], bench_weight=0.5)).objective
+    assert high > low
+
+
+def test_zero_friction_moves_when_the_gain_is_tiny_and_high_friction_does_not():
+    kw = dict(others_ev={13: 1.3, 14: 1.3})
+    moves = lambda f: len(solve(_problem([13, 14], transfer_friction=f, **kw)).transfers[13][1])
+    assert moves(0.0) > moves(2.0) == 0
+
+
+def _hits_are_exact(plan):
+    for w, (outs, ins) in plan.transfers.items():
+        assert plan.hits[w] == max(0, len(ins) - plan.free_transfers[w]), (w, plan.hits, plan.free_transfers)
+
+
+def test_a_plan_cannot_pay_a_hit_to_buy_a_free_transfer():
+    """F41: `hits` was only bounded from below in the roll-over. Buying a free transfer costs 4
+    now and saves at most 4 later: a tie the solver took at week_decay 1 (28 of 40 random problems)."""
+    import random
+
+    rng = random.Random(1)
+    for _ in range(12):
+        gws = [13, 14, 15, 16]
+        players, ev, cost, owned = _toy_normal(gws, start_ev=1.0)
+        for key in ev:
+            ev[key] = rng.choice([1, 1, 2, 3]) if key[0] in owned else rng.choice([0.5, 1, 1, 2, 5, 9])
+        problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                          free_transfers=rng.choice([1, 2, 3]), chip_windows={}, week_decay=1.0,
+                          transfer_friction=0.0)
+        _hits_are_exact(solve(problem))

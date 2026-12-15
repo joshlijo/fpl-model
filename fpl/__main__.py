@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--sims", type=int, default=Settings.sims)
     parser.add_argument("--day", default="", help="use the API cache of this date (YYYY-MM-DD)")
     parser.add_argument("--horizon", type=int, default=0, help="backtest: score K-week sums instead (spec D50)")
+    parser.add_argument("--weeks", default="", help="compare: only these gameweeks, A-B (spec D49 holdout: 13-15)")
     parser.add_argument("--manager", default="both", choices=["model", "form", "both"], help="replay: who to replay")
     parser.add_argument("--first", type=int, default=backtest.FIRST_GW, help="replay: first gameweek")
     parser.add_argument("--tune", action="store_true", help="backtest: also tune settings (D17, D18)")
@@ -103,13 +104,24 @@ def main() -> None:
     print(out)
 
 
+def parse_weeks(text: str) -> list:
+    """'4-12' -> [4, ..., 12]; '' -> [] (all finished weeks)."""
+    if not text:
+        return []
+    try:
+        first, last = (int(part) for part in text.split("-"))
+    except ValueError:
+        raise SystemExit(f"--weeks wants A-B, e.g. 4-12 (got {text!r})")
+    return list(range(first, last + 1))
+
+
 def run_compare(raw: dict, args) -> None:
     changes = {}
     for item in args.set:
         name, value = item.split("=", 1)
         changes[name] = None if value == "none" else float(value)
     upcoming = build_context(raw).as_of_gw
-    gws = list(range(backtest.FIRST_GW, upcoming))
+    gws = parse_weeks(args.weeks) or list(range(backtest.FIRST_GW, upcoming))
     seeds = tuple(int(s) for s in args.seeds.split(","))
     out = backtest.compare_settings(raw, gws, Settings(sims=args.sims), changes, seeds)
     print(backtest.format_comparison(changes, out))

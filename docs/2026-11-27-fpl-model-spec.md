@@ -333,3 +333,25 @@ Choices put to Joshua, from the numbers above:
 |---|---|
 | D52 | **Built and adopted on the branch (`simulated_bench` 1; merge only after the GW16 run, D48).** Pass 1 solves as before. Pass 2 re-solves with the bench worth (auto-subs ÷ bench expected points, never below 0.05) and a vice-captain worth the chance the captain scores 0 (`Problem.bench_weight`, `Problem.vice_zero_chance`; the first week's ratios are assumed for later weeks). Replay GW4–15, net points against defaults, mean ± se a week: seed 12 −0.58 ± 0.79 (762 v 769), seed 1 +4.67 ± 3.03 (772 v 716). Bar (D52): no worse than −1 se on both seeds: passed. The effect is small and not separable from noise (replay F47); the change is judged right on the diagnosis (F48), not on a replay gain. Projections don't move, so D34 is unchanged. |
 | D54 | **Built.** `## Triple Captain timing` in the plan report lists each week of an unused window inside the plan with the captain's expected points (GW16 plan: GW20 5.3, GW21 5.8, GW22 5.4, GW23 5.2). No optimiser change. |
+
+#### A7 part 2 results (15 Dec 2026, branch `a7-part1`, `fpl compare`, 15 Dec cache, seeds 12 / 1)
+
+Each change is judged by D34 on GW4–12 and by the D49 holdout on GW13–15 (`fpl compare --weeks A-B`, new).
+
+| # | Finding | Evidence |
+|---|---|---|
+| F53 | Cards and other, GW4–15 pool (points a game): yellow −0.103 actual v −0.096 predicted; red cards −0.0165, own goals −0.0057, penalties saved +0.0022 and missed −0.0013 (net +0.0009) were not modelled. | `fpl.backtest` rows and history. |
+
+| Change | GW4–12 (corr change ± se; D34 gates) | GW13–15 holdout (corr; squared error) | Result |
+|---|---|---|---|
+| (a) `clean_on_pitch` 1: a clean sheet needs no goals while the player is on the pitch | −0.0006 ± 0.0008 / −0.0006 ± 0.0008; pass, bias pass | +0.0003 ± 0.0006; −0.0057 ± 0.0028 | **adopted** |
+| (b) `other_cards` 1: red cards and own goals cost points (rates per 90, shrunk like yellows; penalties left out, net +0.0009) | +0.0011 ± 0.0010 / +0.0029 ± 0.0010; pass, bias pass | +0.0006 ± 0.0012 / +0.0003 ± 0.0014; neutral | **adopted** |
+| (a) and (b) together | +0.0006 ± 0.0016 / +0.0023 ± 0.0016; pass | +0.0010 ± 0.0018 / +0.0007 ± 0.0021; pass | adopted |
+| (c) `goal_level` 1 | −0.0038 ± 0.0024 (seed 12) **fails**, −0.0006 ± 0.0015 | neutral | **rejected** (again, D35) |
+| (c) `goal_level` 0.5 | −0.0014 ± 0.0013 (seed 12) **fails**, −0.0004 ± 0.0014 | neutral | **rejected** |
+
+After (a) and (b), GW4–15 pool, points a game, predicted v actual: clean sheets 0.329 v 0.378 (−13%, from −19%; GKP 0.913 v 1.047, DEF 0.621 v 0.701); cards and other −0.113 v −0.124 (−9%, from −23%); correlation 0.392 (was 0.391). **D57's bar (clean sheets within 10%) is not met** (−13%). On the GW13–15 holdout alone it is (DEF 0.646 v 0.682, GKP 0.932 v 0.952). The rest of the gap is the goal level (F38): `goal_level` 1 closes it (GKP 0.96) but fails D34's correlation gate on seed 12, as in D35 (4). Left to Joshua: keep the gap, or accept `goal_level` 0.5 despite the marginal fail.
+
+Defaults on the branch: `clean_on_pitch` 1, `other_cards` 1. Merge only after the GW16 run (D48).
+
+**Joshua (15 Dec 2026):** keep the goal-level gap; `goal_level` is not adopted (D57 c closed, retest with the others after GW19).

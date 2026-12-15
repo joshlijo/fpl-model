@@ -11,7 +11,7 @@ START_PRIOR = 0.5  # pseudo-games pulling the start chance towards the position'
 PRICE_BAND = 1.0  # prior uses players within £1.0m of this price
 STARTER_MINUTES = 60
 MIN_TEAM_XG = 0.01  # below this, no team xG stands behind a player's minutes and his shares are meaningless
-RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows")
+RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows", "reds", "own_goals")
 # BPS awarded per event, used to strip events out of a player's base BPS rate.
 BPS_GOAL = {1: 12, 2: 12, 3: 18, 4: 24}
 BPS_ASSIST = 9
@@ -72,6 +72,8 @@ def raw_rates(ctx: Context, player: Player, half_life: float, team_xg: dict) -> 
         sums["saves"] += w * row["saves"]
         sums["bps_base"] += w * (row["bps"] - events_bps)
         sums["yellows"] += w * row["yellow_cards"]
+        sums["reds"] += w * row.get("red_cards", 0)
+        sums["own_goals"] += w * row.get("own_goals", 0)
         nineties += w * frac
     return sums, nineties
 
@@ -85,6 +87,8 @@ def _per_ninety(sums: dict, nineties: float) -> dict:
         "saves": sums["saves"] / max(nineties, 1e-6),
         "bps_base": sums["bps_base"] / max(nineties, 1e-6),
         "yellows": sums["yellows"] / max(nineties, 1e-6),
+        "reds": sums["reds"] / max(nineties, 1e-6),
+        "own_goals": sums["own_goals"] / max(nineties, 1e-6),
     }
 
 

@@ -51,6 +51,9 @@ class Settings:
     yellow_bans: float = 1.0  # spec D43 (2 Dec 2026): 1 = chance of a 5-yellow ban lowers availability
     penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
     # Spec D52 (Joshua, 15 Dec 2026): value the bench and the vice-captain from the simulation (plan only).
+    # Spec D57 (adopted 15 Dec 2026 on branch a7-part1; passed D34 on GW4-12 and the GW13-15 holdout, both seeds):
+    clean_on_pitch: float = 1.0  # (a) a clean sheet needs no goals while the player is on the pitch
+    other_cards: float = 1.0  # (b) red cards and own goals cost points
     simulated_bench: float = 1.0  # adopted on branch a7-part1 (replay: +4.67 ± 3.03 / −0.58 ± 0.79 a week); merge after GW16
     odds_weight: float = 0.0  # spec D45 (rejected 2 Dec 2026, retest after GW19): odds' weight, log scale
     sims: int = 10_000
@@ -125,6 +128,8 @@ def project(
             defcon_own=settings.defcon_own,
             odds=odds,
             odds_weight=settings.odds_weight,
+            clean_on_pitch=settings.clean_on_pitch,
+            other_cards=settings.other_cards,
         )
         for pid, sample in samples.items():
             summaries[pid, gw] = summarise(sample)

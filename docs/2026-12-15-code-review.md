@@ -20,9 +20,9 @@ Scope: all of `fpl/` (4,373 lines with tests), the spec and the tests. `main` at
 
 | # | Severity | File:line | Finding | Fix (spec) |
 |---|---|---|---|---|
-| R1 | Medium | `fpl/simulate.py:139` | Clean sheet needs `goals_against == 0` for the whole match. FPL awards it if the player left before the goal: 17 of 434 keeper and defender clean sheets (3.9%). Conceded points already use goals on the pitch (line 138), so the two are inconsistent. | D57 (a) |
-| R2 | Medium | `fpl/simulate.py:162` | "Cards and other" is yellow cards only. Red cards, penalties saved and missed aren't modelled; the source is 23% under (0.096 v 0.124 a game). | D57 (b) |
-| R3 | Medium | `fpl/teams.py:10, 78` | Goal level about 5% high (the 70% xG weight; goals run below xG). Rejected earlier because correlation can't see a level; D34's bias gate was added for this. Worth retesting with that gate. | D57 (c) |
+| R1 | Medium (fixed on branch: D57 a) | `fpl/simulate.py:139` | Clean sheet needs `goals_against == 0` for the whole match. FPL awards it if the player left before the goal: 17 of 434 keeper and defender clean sheets (3.9%). Conceded points already use goals on the pitch (line 138), so the two are inconsistent. | D57 (a) |
+| R2 | Medium (fixed on branch: D57 b) | `fpl/simulate.py:162` | "Cards and other" is yellow cards only. Red cards, penalties saved and missed aren't modelled; the source is 23% under (0.096 v 0.124 a game). | D57 (b) |
+| R3 | Medium (retested, still fails D34: D57 c) | `fpl/teams.py:10, 78` | Goal level about 5% high (the 70% xG weight; goals run below xG). Rejected earlier because correlation can't see a level; D34's bias gate was added for this. Worth retesting with that gate. | D57 (c) |
 | R4 | Medium (diagnosed: F49) | `fpl/state.py:16, 52` | Triple Captain and second-half Wildcard are never planned; second-half chips are skipped because their window ends after the horizon. The horizon reaches GW23, so GW20–23 chip calls are invisible. | D54 |
 | R5 | Medium (diagnosed: F48) | `fpl/optimise.py:22` | Bench worth 5% of its points whatever auto-subs would give; no vice-captain value. Untested constant. | D52 |
 | R6 | Medium (tested, all inside noise: F51) | `fpl/optimise.py:23–24`, `fpl/__main__.py:22` | `TRANSFER_FRICTION`, `WEEK_DECAY`, `HORIZON_WEEKS` never tested (memory lists them as untested). | D53 |

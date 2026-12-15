@@ -382,12 +382,13 @@ def bias_gate(before: dict, after: dict) -> bool:
     return all(abs(after[k][0]) - abs(before[k][0]) <= before[k][1] for k in before if k in after)
 
 
-def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1)) -> dict:
+def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1),
+                     check_weeks: int = CHECK_WEEKS) -> dict:
     """Changed settings against `base`, on each seed: the A5 bar measures (spec D30, D31).
 
     corr_change / mae_change: per seed, mean and standard error over the last CHECK_WEEKS weeks
     of (changed − base). Other measures are for the changed settings, averaged over seeds."""
-    checks = gws[-CHECK_WEEKS:]
+    checks = gws[-check_weeks:]
     per_seed = []
     for seed in seeds:
         before = run(raw, gws, replace(base, seed=seed))
@@ -398,6 +399,7 @@ def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=
         mae_d = [wa[c].mae - wb[c].mae for c in checks]
         mse_d = [wa[c].mse - wb[c].mse for c in checks]
         measures = _bar_measures(after, run_teams(raw, gws, changed_settings))
+        measures["corr_diffs"], measures["mse_diffs"] = corr_d, mse_d  # spec D64: pooled across seasons
         measures["corr_change"] = (mean(corr_d), _se(corr_d))
         measures["mae_change"] = (mean(mae_d), _se(mae_d))
         measures["mse_change"] = (mean(mse_d), _se(mse_d))
@@ -408,6 +410,18 @@ def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=
     out = dict(per_seed[0])
     out["seeds"] = per_seed
     return out
+
+
+def pool_changes(outs: list) -> list:
+    """Per seed, every checked week of every season together (spec D64): mean ± se of the change in
+    correlation and squared error, and how many weeks that is."""
+    pooled = []
+    for i in range(len(outs[0]["seeds"])):
+        corr = [d for out in outs for d in out["seeds"][i]["corr_diffs"]]
+        mse = [d for out in outs for d in out["seeds"][i]["mse_diffs"]]
+        pooled.append({"corr_change": (mean(corr), _se(corr)), "mse_change": (mean(mse), _se(mse)),
+                       "weeks": len(corr)})
+    return pooled
 
 
 def format_comparison(changes: dict, out: dict) -> str:

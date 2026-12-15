@@ -7,7 +7,7 @@ import pickle
 from datetime import datetime
 from pathlib import Path
 
-from . import backtest, field
+from . import archive, backtest, field
 from .api import DATA_DIR, cache_dir, fetch_all, fetch_json
 from .data import build_context
 from .planner import run_normal, run_wildcard
@@ -15,6 +15,7 @@ from .odds import load_odds
 from .players import live_crowd
 from .projection import Settings, project
 from .report import render
+from .scoring import Scoring
 from .state import load_state
 from .takers import taker_changes
 
@@ -25,13 +26,15 @@ LAST_GW = 38
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check", "replay", "diagnose", "snapshot"])
-    parser.add_argument("what", nargs="?", default="", help="diagnose: bench, chips or prices (spec A7)")
+    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check", "replay", "diagnose", "snapshot", "archive"])
+    parser.add_argument("what", nargs="?", default="", help="diagnose: bench, chips or prices; archive: one season (spec A7)")
     parser.add_argument("--refresh", action="store_true", help="refetch today's data")
     parser.add_argument("--sims", type=int, default=Settings.sims)
     parser.add_argument("--day", default="", help="use the API cache of this date (YYYY-MM-DD)")
     parser.add_argument("--horizon", type=int, default=0, help="backtest: score K-week sums instead (spec D50)")
     parser.add_argument("--weeks", default="", help="compare: only these gameweeks, A-B (spec D49 holdout: 13-15)")
+    parser.add_argument("--season", default="", help="backtest: a past season from the archive (spec D61)")
+    parser.add_argument("--seasons", default="", help="compare: past seasons from the archive, comma-separated")
     parser.add_argument("--manager", default="both", choices=["model", "form", "both"], help="replay: who to replay")
     parser.add_argument("--first", type=int, default=backtest.FIRST_GW, help="replay: first gameweek")
     parser.add_argument("--tune", action="store_true", help="backtest: also tune settings (D17, D18)")
@@ -54,8 +57,18 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.command == "archive":  # spec D61: needs no team id or config
+        for season in ([args.what] if args.what else archive.SEASONS):
+            print(f"Archive {season}: {archive.download_season(season)}")
+        return
     if args.command == "snapshot":
         print(f"Snapshot {args.day or 'today'}: {take_snapshot(args.day)}")
+        return
+    if args.command == "backtest" and args.season:  # spec D61: past seasons need no team id or API
+        run_season_backtest(args.season, args)
+        return
+    if args.command == "compare" and args.seasons:
+        run_season_compare(archive.parse_seasons(args.seasons), args)
         return
     config = json.loads((ROOT / "config.local.json").read_text())
     raw = fetch_all(config["team_id"], day=args.day, refresh=args.refresh)
@@ -126,11 +139,55 @@ def parse_weeks(text: str) -> list:
     return list(range(first, last + 1))
 
 
-def run_compare(raw: dict, args) -> None:
+def _changes(args) -> dict:
     changes = {}
     for item in args.set:
         name, value = item.split("=", 1)
         changes[name] = None if value == "none" else float(value)
+    return changes
+
+
+def season_raw(season: str) -> dict:
+    return archive.load_season(season, archive.live_game_config())
+
+
+def season_check(season: str, raw: dict) -> bool:
+    """Spec D63: say whether the season reconciles; a season that fails is left out of pooled runs."""
+    ok, why = archive.usable(raw, Scoring.from_bootstrap(raw["bootstrap"]))
+    print(f"{season}: {'reconciles' if ok else 'NOT USABLE, ' + why}")
+    return ok
+
+
+def run_season_backtest(season: str, args) -> None:
+    """Spec D64: the normal walk-forward on one archived season. Prints; never writes the results file."""
+    raw = season_raw(season)
+    season_check(season, raw)  # a warning only: the run still goes ahead
+    settings = Settings(sims=args.sims)
+    gws = [w for w in archive.played_weeks(raw) if backtest.FIRST_GW <= w < build_context(raw).as_of_gw]
+    rows = backtest.run(raw, gws, settings)
+    print(backtest.render(rows, settings, datetime.now().strftime("%d %b %Y %H:%M IST"), f"archive {season}"))
+
+
+def run_season_compare(seasons: list, args) -> None:
+    """Spec D64: the change judged on every checked week of every season, pooled."""
+    changes = _changes(args)
+    seeds = tuple(int(s) for s in args.seeds.split(","))
+    outs = []
+    for season in seasons:
+        raw = season_raw(season)
+        if not season_check(season, raw):
+            continue
+        gws = [w for w in archive.played_weeks(raw) if backtest.FIRST_GW <= w < build_context(raw).as_of_gw]
+        outs.append(backtest.compare_settings(raw, gws, Settings(sims=args.sims), changes, seeds, len(gws)))
+        print(f"== {season}\n{backtest.format_comparison(changes, outs[-1])}")
+    for seed, pooled in zip(seeds, backtest.pool_changes(outs)):
+        c, cs = pooled["corr_change"]
+        q, qs = pooled["mse_change"]
+        print(f"POOLED seed {seed}: {pooled['weeks']} weeks, corr {c:+.4f} ± {cs:.4f}, MSE {q:+.4f} ± {qs:.4f}")
+
+
+def run_compare(raw: dict, args) -> None:
+    changes = _changes(args)
     upcoming = build_context(raw).as_of_gw
     gws = parse_weeks(args.weeks) or list(range(backtest.FIRST_GW, upcoming))
     seeds = tuple(int(s) for s in args.seeds.split(","))

@@ -52,7 +52,7 @@ class Settings:
     penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
     # Spec D52 (Joshua, 15 Dec 2026): value the bench and the vice-captain from the simulation (plan only).
     # Spec D57 (adopted 15 Dec 2026 on branch a7-part1; passed D34 on GW4-12 and the GW13-15 holdout, both seeds):
-    clean_on_pitch: float = 1.0  # (a) a clean sheet needs no goals while the player is on the pitch
+    clean_on_pitch: float = 0.0  # (a) 1 = a clean sheet needs no goals while the player is on the pitch. Adopted 15 Dec, then switched off the same day (Joshua): 105 past weeks, +0.0010 ± 0.0002 corr with it off (spec A7 part 3)
     other_cards: float = 1.0  # (b) red cards and own goals cost points
     simulated_bench: float = 1.0  # adopted on branch a7-part1 (replay: +4.67 ± 3.03 / −0.58 ± 0.79 a week); merge after GW16
     odds_weight: float = 0.0  # spec D45 (rejected 2 Dec 2026, retest after GW19): odds' weight, log scale

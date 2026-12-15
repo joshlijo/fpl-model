@@ -4,6 +4,7 @@ For each finished gameweek from FIRST_GW, rebuild the model from data before it,
 and compare with actual points against two baselines. Tuning varies one setting at a time
 and keeps a change only if it wins walk-forward checks by more than the week-to-week noise.
 """
+import dataclasses
 from dataclasses import dataclass, field, replace
 from statistics import mean, stdev
 
@@ -615,6 +616,13 @@ def _team_section(team_rows: list) -> list:
     return lines
 
 
+def settings_table(settings: Settings) -> list:
+    """Every projection setting and its value, read from the dataclass so adoptions can't be missed.
+    `simulated_bench` is a planner choice (spec D52) and doesn't touch projections."""
+    names = [f.name for f in dataclasses.fields(settings) if f.name != "simulated_bench"]
+    return ["| Setting | Value |", "|---|---|", *[f"| `{n}` | {getattr(settings, n)} |" for n in names]]
+
+
 def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: list = None,
            team_rows: list = None) -> str:
     gws = sorted({r.gw for r in rows})
@@ -683,15 +691,7 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
         *(_team_section(team_rows) + [""] if team_rows else []),
         "## Settings used",
         "",
-        "| Setting | Value |",
-        "|---|---|",
-        *[
-            f"| `{name}` | {getattr(settings, name)} |"
-            for name in (
-                *GRID, "start_prior", "goals_shape", "defcon_shape", "other_share_measured",
-                "saves_prior", "crowd_weight", "sims", "seed",
-            )
-        ],
+        *settings_table(settings),
     ]
     if verdicts:
         out += ["", *_tuning_section(verdicts)]

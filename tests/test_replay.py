@@ -1,7 +1,7 @@
 """Spec D51: the plan-level replay."""
 import copy
 
-from test_core import _toy_season
+from helpers import _toy_season
 
 from fpl.data import build_context
 from fpl.projection import Settings
@@ -73,7 +73,7 @@ def _big_toy(rounds=8, next_gw=9):
                 "own_goals": 0, "penalties_missed": 0, "penalties_saved": 0,
                 "transfers_balance": 0,
             } for f in fixtures if team in (f["team_h"], f["team_a"])]
-    from test_core import BOOTSTRAP
+    from helpers import BOOTSTRAP
 
     bootstrap = dict(BOOTSTRAP)
     bootstrap.update({

@@ -1,7 +1,7 @@
 """Spec D50: the multi-week-ahead backtest."""
 import copy
 
-from test_core import _toy_season
+from helpers import _toy_season
 
 from fpl.backtest import week_rows
 from fpl.horizon import horizon_rows

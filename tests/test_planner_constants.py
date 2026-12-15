@@ -1,7 +1,7 @@
 """Spec D53 (planner constants as settings) and D56 (the free-transfer roll-over)."""
 import pytest
 
-from test_core import _toy_normal
+from helpers import _toy_normal
 
 from fpl.optimise import BENCH_WEIGHT, TRANSFER_FRICTION, WEEK_DECAY, Problem, solve
 

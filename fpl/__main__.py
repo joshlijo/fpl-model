@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import backtest, field
-from .api import DATA_DIR, fetch_all
+from .api import DATA_DIR, cache_dir, fetch_all, fetch_json
 from .data import build_context
 from .planner import run_normal, run_wildcard
 from .odds import load_odds
@@ -25,7 +25,7 @@ LAST_GW = 38
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check", "replay", "diagnose"])
+    parser.add_argument("command", choices=["plan", "backtest", "compare", "field-check", "replay", "diagnose", "snapshot"])
     parser.add_argument("what", nargs="?", default="", help="diagnose: bench, chips or prices (spec A7)")
     parser.add_argument("--refresh", action="store_true", help="refetch today's data")
     parser.add_argument("--sims", type=int, default=Settings.sims)
@@ -54,6 +54,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.command == "snapshot":
+        print(f"Snapshot {args.day or 'today'}: {take_snapshot(args.day)}")
+        return
     config = json.loads((ROOT / "config.local.json").read_text())
     raw = fetch_all(config["team_id"], day=args.day, refresh=args.refresh)
     # Spec D45 (rejected 2 Dec 2026, retest after GW19): odds are fetched only when a weight is in
@@ -102,6 +105,14 @@ def main() -> None:
     out.parent.mkdir(exist_ok=True)
     out.write_text(render(ctx, proj, scenarios, state, stamp, draft, eo, args.risk, field_size))
     print(out)
+
+
+def take_snapshot(day: str = "") -> str:
+    """Spec D59: keep the day's bootstrap-static (injury flags, prices, penalty takers) so those can
+    be backtested later. Needs no team id; safe to run from a daily schedule."""
+    if (cache_dir(day) / "bootstrap-static.json").exists():
+        return "already saved"
+    return f"saved {len(fetch_json('bootstrap-static/', day)['elements'])} players"
 
 
 def parse_weeks(text: str) -> list:

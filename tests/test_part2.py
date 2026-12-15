@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from test_core import BOOTSTRAP, make_player
+from helpers import BOOTSTRAP, make_player
 
 from fpl.players import Minutes, Profile
 from fpl.scoring import Scoring

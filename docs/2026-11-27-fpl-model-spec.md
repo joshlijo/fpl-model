@@ -355,3 +355,12 @@ After (a) and (b), GW4–15 pool, points a game, predicted v actual: clean sheet
 Defaults on the branch: `clean_on_pitch` 1, `other_cards` 1. Merge only after the GW16 run (D48).
 
 **Joshua (15 Dec 2026):** keep the goal-level gap; `goal_level` is not adopted (D57 c closed, retest with the others after GW19).
+
+#### A7 part 4 built (15 Dec 2026, branch `a7-part1`, D59; no model change)
+
+| Item | Result |
+|---|---|
+| Optimiser test | `test_the_solver_finds_the_best_squad_on_a_tiny_league`: a 13-player league with the squad rules shrunk to 6 players and an XI of 5, solved against full enumeration on three seeds. The solver's objective matches the brute-force best to 0.1%. The test fails when the expected value is wrong (checked with a different bench weight: 37.06 v 39.10). |
+| Test split | `tests/test_core.py` (991 lines, 54 tests) split into `test_simulate`, `test_players`, `test_optimiser`, `test_state`, `test_teams`, `test_backtest`, `test_field`, `test_inputs`, with shared toy data in `tests/helpers.py`. 87 tests collected before and after the split. 90 pass with the three new ones. |
+| Snapshots | `fpl snapshot [--day]` saves the day's `bootstrap-static` (no team id, no config read) and says "already saved" if it exists, so injury flags, prices and penalty takers accumulate for later backtests (F45). Nothing is scheduled: running it daily is Joshua's call. |
+| Results file | `docs/backtest-results.md` regenerated to GW4–15 (15 Dec cache). Its settings table now reads every projection setting from the dataclass (`settings_table`), so adoptions such as `yellow_bans`, `penalty_moves`, `clean_on_pitch` and `other_cards` can't be left out (review R14). |

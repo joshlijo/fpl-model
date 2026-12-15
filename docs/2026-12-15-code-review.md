@@ -32,8 +32,8 @@ Scope: all of `fpl/` (4,373 lines with tests), the spec and the tests. `main` at
 | R10 | Low | `fpl/availability.py:7, 57–63` | An injury with no date counts as back in 2 gameweeks. Not testable: no historical flags. | D59 (daily snapshots) |
 | R11 | Low | `fpl/data.py:42` | `fixtures_in(gw)` drops postponed fixtures (`event` is None), so a rearranged match is invisible until it is given a gameweek. Fine today; matters if the Premier League reschedules. | note |
 | R12 | Low | `fpl/simulate.py:117–118, 218–245` | In a double gameweek each fixture draws availability independently; a player injured in game one still plays game two in some sims. Means are unaffected, spread is too narrow. No DGW until about GW24. | note |
-| R13 | Info | `tests/test_core.py` | One 991-line file; no test that the solver's answer is optimal (brute force on a tiny problem); `-W ignore` hides numpy/Accelerate warnings (results checked finite). | D59 |
-| R14 | Info | `docs/backtest-results.md` | Stops at GW12 (2 Dec); the settings table omits adopted settings such as `goals_shape`, `crowd_weight`. | D59 |
+| R13 | Info (fixed on branch: D59) | `tests/test_core.py` | One 991-line file; no test that the solver's answer is optimal (brute force on a tiny problem); `-W ignore` hides numpy/Accelerate warnings (results checked finite). | D59 |
+| R14 | Info (fixed on branch: D59) | `docs/backtest-results.md` | Stops at GW12 (2 Dec); the settings table omits adopted settings such as `goals_shape`, `crowd_weight`. | D59 |
 | R15 | Info | `docs/2026-11-27-stage-2-handoff.md` | 24 lines of GW15/GW16 notes uncommitted. | D59 |
 
 ## Method and limits

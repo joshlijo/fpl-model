@@ -92,7 +92,7 @@ def main() -> None:
     eo, field_size = (None, 0) if args.no_field else field.latest_field(raw, args.day)
     scenarios = (
         run_wildcard(ctx, proj, state, draft) if args.wildcard
-        else run_normal(ctx, proj, state, eo, args.risk)
+        else run_normal(ctx, proj, state, eo, args.risk, bool(Settings.simulated_bench))
     )
     with open(ROOT / "data" / f"gw{ctx.as_of_gw}-scenarios.pkl", "wb") as handle:
         pickle.dump((proj, scenarios, state), handle)
@@ -140,7 +140,7 @@ def run_replay(raw: dict, args) -> None:
             settings = replace(settings, **{name: None if value == "none" else float(value)})
     last = build_context(raw).as_of_gw - 1
     managers = ["model", "form"] if args.manager == "both" else [args.manager]
-    results = {m: replay(raw, args.first, last, m, settings, horizon, planner)
+    results = {m: replay(raw, args.first, last, m, settings, horizon, planner, bool(settings.simulated_bench))
                for m in managers}
     actual = {r["event"]: r["points"] - r["event_transfers_cost"] for r in raw["entry_history"]["current"]}
     for m, r in results.items():

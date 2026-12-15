@@ -24,6 +24,8 @@ def bench_vice_value(
     goalkeeper. Each non-playing starter takes the first bench player who played and keeps the
     formation legal. The vice is the starter, other than the captain, with the highest mean."""
     sims = len(next(iter(samples.values())))
+    zero = np.zeros(sims)  # a squad player with no fixture has no samples: he scores 0
+    samples = {p: samples.get(p, zero) for p in {*starters, *bench, captain}}
     mean = {pid: float(np.mean(samples[pid])) for pid in samples}
     outfield = sorted((p for p in bench if position[p] != 1), key=lambda p: -mean[p])
     keeper = next((p for p in bench if position[p] == 1), None)
@@ -54,6 +56,7 @@ def bench_vice_value(
         "autosub": sub_points / sims,
         "vice": vice_points / sims,
         "planner_assumes": bench_weight * sum(mean[p] for p in bench),
+        "captain_zero": float(np.mean(samples[captain] == 0)),
     }
 
 

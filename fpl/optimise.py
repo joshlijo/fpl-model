@@ -70,6 +70,8 @@ class Problem:
     week_decay: float = WEEK_DECAY
     transfer_friction: float = TRANSFER_FRICTION
     bench_weight: float = BENCH_WEIGHT
+    # Spec D52: chance the captain doesn't play; the vice-captain then gets the armband. 0 = no vice value.
+    vice_zero_chance: float = 0.0
 
 
 @dataclass
@@ -86,6 +88,7 @@ class Plan:
     hits: dict = field(default_factory=dict)
     free_transfers: dict = field(default_factory=dict)  # gw -> free transfers available
     expected: dict = field(default_factory=dict)  # gw -> expected XI points incl. captain/chip
+    vice: dict = field(default_factory=dict)  # gw -> vice-captain (only when vice_zero_chance > 0)
     risk_penalty: float = 0.0  # spec D24: the risk term the solver subtracted (objective excludes it)
 
     @property
@@ -140,10 +143,12 @@ def solve(problem: Problem) -> Plan:
     allowed = {name: set().union(*ws) for name, ws in windows.items()}
     moving = G[1:] if wildcard else G  # weeks with transfer accounting
     fh_pool = {w: _free_hit_pool(P, pos, problem, w) for w in allowed["freehit"]}
-    x, y, z, s, c, b, tin, tout = ({} for _ in range(8))
+    x, y, z, s, c, b, tin, tout, vv = ({} for _ in range(9))
     for w in G:
         for p in P:
             x[p, w], s[p, w], c[p, w], b[p, w] = v.add(), v.add(), v.add(), v.add()
+            if problem.vice_zero_chance:
+                vv[p, w] = v.add()
             if w in allowed["freehit"]:
                 z[p, w] = v.add()
                 if p in fh_pool[w]:
@@ -195,9 +200,14 @@ def solve(problem: Problem) -> Plan:
             constrain({s[p, w]: 1 for p in P if pos[p] == position}, low, high)
         constrain({s[p, w]: 1 for p in P}, XI, XI)
         constrain({c[p, w]: 1 for p in P}, 1, 1)
+        if problem.vice_zero_chance:  # spec D52: one vice-captain, a starter and not the captain
+            constrain({vv[p, w]: 1 for p in P}, 1, 1)
         for p in P:
             constrain({s[p, w]: 1, z[p, w]: -1}, -1, 0)
             constrain({c[p, w]: 1, s[p, w]: -1}, -1, 0)
+            if problem.vice_zero_chance:
+                constrain({vv[p, w]: 1, s[p, w]: -1}, -1, 0)
+                constrain({vv[p, w]: 1, c[p, w]: 1}, 0, 1)
             constrain({b[p, w]: 1, z[p, w]: -1, s[p, w]: 1}, -1, 0)
             constrain({b[p, w]: 1, bb[w]: -1}, -1, 0)
         constrain({bb[w]: 1, fh[w]: 1}, 0, 1)
@@ -251,6 +261,8 @@ def solve(problem: Problem) -> Plan:
             objective[z[p, w]] -= ev * problem.bench_weight
             objective[c[p, w]] -= ev
             objective[b[p, w]] -= ev * (1 - problem.bench_weight)
+            if problem.vice_zero_chance:
+                objective[vv[p, w]] -= ev * problem.vice_zero_chance
         if i == 0 and problem.risk and problem.field_eo is not None:
             # multiplier m = s + c + b (they can't overlap), so m^2 = s + 3c + b and
             # (m - e)^2 = (1 - 2e)s + (3 - 2e)c + (1 - 2e)b + e^2 (the constant is left out).
@@ -281,7 +293,7 @@ def solve(problem: Problem) -> Plan:
     )
     if result.x is None:
         raise RuntimeError(f"no plan found: {result.message}")
-    return _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft)
+    return _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft, vv)
 
 
 SQUAD_SIZE = sum(SQUAD.values())
@@ -388,7 +400,7 @@ def _solve_or_none(problem: Problem):
         raise
 
 
-def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft) -> Plan:
+def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft, vv=None) -> Plan:
     on = lambda idx: result.x[idx] > 0.5
     P = [p.id for p in problem.players]
     plan = Plan(objective=-result.fun, optimal=result.status == 0)
@@ -397,6 +409,8 @@ def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft) -> Plan
         plan.scoring_squads[w] = [p for p in P if on(z[p, w])]
         plan.starters[w] = [p for p in P if on(s[p, w])]
         plan.captain[w] = next(p for p in P if on(c[p, w]))
+        if vv:
+            plan.vice[w] = next(p for p in P if on(vv[p, w]))
         if on(bb[w]):
             plan.bench_boost_gws.append(w)
         if on(fh[w]):

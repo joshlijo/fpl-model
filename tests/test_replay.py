@@ -131,3 +131,10 @@ def test_the_replay_makes_transfers_and_sells_risen_players():
     result = replay(raw, 4, 8, "model", S, horizon=2)
     moved = [set(b) - set(a) for a, b in zip(result.squads, result.squads[1:])]
     assert any(moved)  # otherwise the selling-price logic is never exercised
+
+
+def test_replay_with_the_simulated_bench_runs_and_keeps_squads_legal():
+    raw = _big_toy()
+    result = replay(raw, 4, 6, "model", S, horizon=2, simulated_bench=True)
+    assert result.optimal and len(result.squads) == 3
+    assert all(len(set(squad)) == 15 for squad in result.squads)

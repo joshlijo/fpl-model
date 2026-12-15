@@ -13,7 +13,7 @@ from .backtest import week_crowd
 from .budget import selling_price, total_budget
 from .data import build_context
 from .optimise import FT_AFTER_WILDCARD, HIT_COST, MAX_FREE_TRANSFERS, solve
-from .planner import build_problem
+from .planner import build_problem, simulated_bench_extra
 from .projection import Settings, project
 from .state import TeamState
 
@@ -92,11 +92,19 @@ def with_deadline_prices(ctx, raw: dict, week: int) -> None:
 
 def replay(
     raw: dict, first_gw: int, last_gw: int, manager: str, settings: Settings,
-    horizon: int = 8, planner: dict = None,
+    horizon: int = 8, planner: dict = None, simulated_bench: bool = False,
 ) -> ReplayResult:
     """`planner`: Problem field overrides, e.g. {"week_decay": 0.8} (D53)."""
     planner = planner or {}
     result = ReplayResult(manager)
+
+    def solve_week(ctx, proj, state, **kw):
+        plan = solve(build_problem(ctx, proj, state, **planner, **kw))
+        if simulated_bench and manager == "model":  # spec D52: second pass
+            extra = simulated_bench_extra(ctx, proj, plan)
+            plan = solve(build_problem(ctx, proj, state, **{**planner, **extra}, **kw))
+        return plan
+
     paid, squad, bank, held = {}, [], 0.0, FT_AFTER_WILDCARD
     for w in range(first_gw, last_gw + 1):
         ctx = build_context(raw, as_of_gw=w)
@@ -105,14 +113,14 @@ def replay(
         price = lambda pid: ctx.players[pid].price
         if not squad:  # the first week is a free squad choice for START_BUDGET
             state = TeamState(w, [], {}, 0.0, START_BUDGET, held, {})
-            plan = solve(build_problem(ctx, proj, state, **planner))
+            plan = solve_week(ctx, proj, state)
             hits = 0
             paid = {pid: price(pid) for pid in plan.squads[w]}
             bank = round(START_BUDGET - sum(paid.values()), 1)
         else:
             selling = {pid: selling_price(paid[pid], price(pid)) for pid in squad}
             state = TeamState(w, list(squad), selling, bank, total_budget(selling, bank), held, {})
-            plan = solve(build_problem(ctx, proj, state, start_squad=tuple(squad), **planner))
+            plan = solve_week(ctx, proj, state, start_squad=tuple(squad))
             outs, ins = plan.transfers[w]
             hits = plan.hits[w]
             bank = round(bank + sum(selling[p] for p in outs) - sum(price(p) for p in ins), 1)

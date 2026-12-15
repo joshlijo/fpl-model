@@ -50,6 +50,8 @@ class Settings:
     crowd_weight: float = 5.0
     yellow_bans: float = 1.0  # spec D43 (2 Dec 2026): 1 = chance of a 5-yellow ban lowers availability
     penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
+    # Spec D52 (Joshua, 15 Dec 2026): value the bench and the vice-captain from the simulation (plan only).
+    simulated_bench: float = 1.0  # adopted on branch a7-part1 (replay: +4.67 ± 3.03 / −0.58 ± 0.79 a week); merge after GW16
     odds_weight: float = 0.0  # spec D45 (rejected 2 Dec 2026, retest after GW19): odds' weight, log scale
     sims: int = 10_000
     seed: int = 12

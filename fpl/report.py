@@ -5,7 +5,7 @@ from .planner import LOWER_RISK, Scenarios
 from .prices import price_watch
 from .projection import Projection
 from .risk import _scorers, compare, field_risk
-from .state import TeamState
+from .state import TeamState, _unused
 
 POSITION_NAMES = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 CAPTAIN_ROWS = 6
@@ -200,6 +200,25 @@ def bench_boost_lines(sc: Scenarios) -> list:
             *lines, ""]
 
 
+def triple_captain_lines(ctx: Context, proj: Projection, plan: Plan, state: TeamState) -> list:
+    """Spec D54 (Joshua, 15 Dec 2026): what a Triple Captain would add in each week of an unused
+    window inside the plan. A table for the call, not planned by the optimiser."""
+    windows = [w for w in ctx.bootstrap.get("chips", []) if w["name"] == "3xc"]
+    weeks = sorted({
+        gw for w in _unused(windows, state.chips_used)
+        for gw in proj.gws if w["start_event"] <= gw <= w["stop_event"]
+    })
+    if not weeks:
+        return []
+    lines = ["| Week | Captain | Triple Captain adds (expected pts) |", "|---|---|---|"]
+    for gw in weeks:
+        lines.append(f"| GW{gw} | {_name(ctx, plan.captain[gw])} | {proj.mean(plan.captain[gw], gw):.1f} |")
+    return ["## Triple Captain timing", "",
+            "What the chip adds is the captain's expected points a second time. The weeks look alike "
+            "because the plan sees only eight; a double gameweek later may be worth more, and the "
+            "planner doesn't weigh saving the chip.", "", *lines, ""]
+
+
 def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, generated: str,
            draft: list = None, eo: dict = None, risk: float = 0.0, field_size: int = 0) -> str:
     gw = proj.gws[0]
@@ -276,6 +295,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         "",
         *free_hit_lines(sc),
         *bench_boost_lines(sc),
+        *triple_captain_lines(ctx, proj, best, state),
         "## Price changes tonight",
         "",
         *price_lines(ctx, best, state, gw),

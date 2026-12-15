@@ -57,3 +57,25 @@ def test_a_plan_cannot_pay_a_hit_to_buy_a_free_transfer():
                           free_transfers=rng.choice([1, 2, 3]), chip_windows={}, week_decay=1.0,
                           transfer_friction=0.0)
         _hits_are_exact(solve(problem))
+
+
+def _vice_problem(q):
+    players, ev, cost, owned = _toy_normal([13])
+    ev[owned[2], 13], ev[owned[3], 13], ev[owned[4], 13] = 9.0, 7.0, 5.0  # captain, vice, next
+    return Problem(players=players, ev=ev, cost=cost, gws=[13], budget=75.0, start_squad=owned,
+                   free_transfers=1, chip_windows={}, vice_zero_chance=q), ev
+
+
+def test_vice_is_the_best_other_starter_and_adds_chance_times_points():
+    problem, ev = _vice_problem(0.1)
+    plan = solve(problem)
+    plain = solve(_vice_problem(0.0)[0])
+    vice = plan.vice[13]
+    assert vice in plan.starters[13] and vice != plan.captain[13]
+    assert ev[vice, 13] == max(ev[p, 13] for p in plan.starters[13] if p != plan.captain[13])
+    assert plan.objective - plain.objective == pytest.approx(0.1 * ev[vice, 13], rel=1e-3)
+
+
+def test_zero_vice_chance_changes_nothing():
+    plan = solve(_vice_problem(0.0)[0])
+    assert plan.vice == {}

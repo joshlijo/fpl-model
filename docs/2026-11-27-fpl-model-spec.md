@@ -326,3 +326,10 @@ Choices put to Joshua, from the numbers above:
 - **D55 (prices):** (a) a small price-rise term, off by default, tested on the replay; (b) a report line only. Recommended: (b): a rise is worth 0.1m and the flow predicts it weakly (F50).
 
 **Joshua's choices (15 Dec 2026):** D52: simulated first-week value with auto-subs and the vice-captain (to build next, judged by the replay with D34 unchanged by construction). D54: report table only for Triple Captain and Bench Boost, no optimiser change. D55: report line only, no planner term. Part 1 committed on branch `a7-part1`, not pushed, `main` untouched (D48).
+
+#### A7 D52 and D54 built (15 Dec 2026, branch `a7-part1`, not committed)
+
+| # | Result |
+|---|---|
+| D52 | **Built and adopted on the branch (`simulated_bench` 1; merge only after the GW16 run, D48).** Pass 1 solves as before. Pass 2 re-solves with the bench worth (auto-subs ÷ bench expected points, never below 0.05) and a vice-captain worth the chance the captain scores 0 (`Problem.bench_weight`, `Problem.vice_zero_chance`; the first week's ratios are assumed for later weeks). Replay GW4–15, net points against defaults, mean ± se a week: seed 12 −0.58 ± 0.79 (762 v 769), seed 1 +4.67 ± 3.03 (772 v 716). Bar (D52): no worse than −1 se on both seeds: passed. The effect is small and not separable from noise (replay F47); the change is judged right on the diagnosis (F48), not on a replay gain. Projections don't move, so D34 is unchanged. |
+| D54 | **Built.** `## Triple Captain timing` in the plan report lists each week of an unused window inside the plan with the captain's expected points (GW16 plan: GW20 5.3, GW21 5.8, GW22 5.4, GW23 5.2). No optimiser change. |

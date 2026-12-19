@@ -111,6 +111,7 @@ def _as_of_then(player: Player, history: list, home_away: dict, total_managers: 
     player.status, player.chance_next, player.news = "a", None, ""
     if not history:
         player.price = player.start_price
+        player.team = player.raw.get("team_at_start", player.team)  # archives only (spec A8 D77)
         return
     last = history[-1]
     player.price = last["value"] / 10 if "value" in last else player.start_price

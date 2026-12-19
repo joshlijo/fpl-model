@@ -91,7 +91,7 @@ def load_season(season: str, game_config: dict) -> dict:
         "finished": f["finished"] == "True", "finished_provisional": f["finished_provisional"] == "True",
         "kickoff_time": f["kickoff_time"],
     } for f in _read(season, "fixtures.csv")]
-    histories, elements = {}, {}
+    histories, elements, first_rows = {}, {}, {}  # first_rows: pid -> (round, kickoff, value, team id), spec A8 D77
     for row in _read(season, "merged_gws.csv"):
         code = POSITION_CODES.get(row["position"])
         if code is None or row["team"] not in team_ids:
@@ -102,9 +102,15 @@ def load_season(season: str, game_config: dict) -> dict:
         entry["was_home"] = row["was_home"] == "True"
         entry["kickoff_time"] = row["kickoff_time"]
         histories.setdefault(pid, []).append(entry)
+        stamp = (entry["round"], row["kickoff_time"])
+        if pid not in first_rows or stamp < first_rows[pid][:2]:
+            first_rows[pid] = (*stamp, entry["value"], team_ids[row["team"]])
         elements[pid] = {
             "id": pid, "web_name": row["name"], "element_type": code, "team": team_ids[row["team"]],
-            "now_cost": entry["value"], "cost_change_start": 0, "status": "a", "news": "",
+            # D77 (review S1-5): a player with no rows before a backtest's cutoff is priced, and placed,
+            # as at his first row. The season's last price and club would be a look-ahead.
+            "now_cost": entry["value"], "cost_change_start": entry["value"] - first_rows[pid][2],
+            "team_at_start": first_rows[pid][3], "status": "a", "news": "",
             "chance_of_playing_next_round": None, "penalties_order": None, "selected_by_percent": "0",
             "transfers_in_event": 0, "transfers_out_event": 0,
         }

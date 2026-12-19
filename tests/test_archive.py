@@ -257,3 +257,25 @@ def test_a_season_is_unusable_when_points_do_not_add_up_or_starts_are_missing(tm
     raw["bootstrap"]["elements"] += [{"id": 100 + w, "element_type": 3} for w in range(1, 21)]
     ok, why = archive.usable(raw, _scoring())
     assert not ok and "starts" in why and "GW1" in why
+
+
+def test_a_player_with_no_rows_before_the_cutoff_gets_his_first_price_and_club_not_the_seasons_last(tmp_path, monkeypatch):
+    """Spec A8 D77 (review S1-5): the converter used to give such a player the last row's price and
+    club, a look-ahead. His start price is the first row's, and so is his club when nothing is known."""
+    from fpl.data import build_context
+
+    raw = _toy_archive(tmp_path, monkeypatch)
+    ctx = build_context(raw, as_of_gw=1)  # before every row, so nobody has a history
+    ann, bob = ctx.players[1], ctx.players[2]
+    assert not ann.history and not bob.history
+    assert ann.price == pytest.approx(5.0) and bob.price == pytest.approx(4.5)  # first rows, not 5.1 / 4.6
+    assert ann.team == 1 and bob.team == 1  # Bob's first club is Alpha; he joins Beta in GW2
+
+
+def test_a_player_with_history_still_gets_the_price_and_club_of_his_last_row_before_the_cutoff(tmp_path, monkeypatch):
+    from fpl.data import build_context
+
+    raw = _toy_archive(tmp_path, monkeypatch)
+    ctx = build_context(raw, as_of_gw=2)
+    assert ctx.players[2].price == pytest.approx(4.5) and ctx.players[2].team == 1  # last row before GW2 is GW1
+    assert ctx.players[1].price == pytest.approx(5.0)

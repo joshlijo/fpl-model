@@ -10,7 +10,7 @@ from .weights import recency_weight
 XG_BLEND = 0.7  # target = 70% xG + 30% actual goals: xG is steadier, goals keep it honest
 RIDGE = 1.0  # pulls ratings towards average; tuned 27 Nov 2026 (spec D18), was 4
 # Separate pulls (spec D30, 30 Nov 2026): attack ratings were 5x too spread out, defence 2x.
-ATTACK_RIDGE = 32.0
+ATTACK_RIDGE = 16.0  # spec A8 D66 (19 Dec 2026), was 32 (A5): passed D34, slope, group gap and holdout
 DEFENCE_RIDGE = 4.0
 NEWTON_STEPS = 50
 MAX_STEP = 0.5  # damp Newton steps so early iterations cannot overflow
@@ -22,6 +22,7 @@ class TeamRatings:
     home: float
     attack: dict
     defence: dict
+    missing_xg: int = 0  # finished sides fitted on goals because no player xG was loaded (spec A8 D69)
 
     def expected_goals(self, team: int, opponent: int, at_home: bool) -> float:
         log_rate = self.mu + self.attack[team] - self.defence[opponent]
@@ -62,6 +63,7 @@ def fit_ratings(
     n = len(teams)
     xg = match_xg(ctx)
     rows, targets, weights, goal_list = [], [], [], []
+    missing = 0
     for f in ctx.fixtures:
         if not f.finished:
             continue
@@ -75,7 +77,11 @@ def fit_ratings(
             x[2 + index[team]] = 1.0
             x[2 + n + index[opp]] = -1.0
             rows.append(x)
-            targets.append(xg_blend * xg.get((f.id, team), 0.0) + (1 - xg_blend) * (goals or 0))
+            if (f.id, team) in xg:
+                targets.append(xg_blend * xg[(f.id, team)] + (1 - xg_blend) * (goals or 0))
+            else:  # spec A8 D69 (S2-2): no player xG loaded yet (e.g. right after a weekend); 0 would
+                missing += 1  # have made the target 0.3 x goals and pulled every rating down
+                targets.append(float(goals or 0))
             goal_list.append(goals or 0)
             weights.append(w)
     X, y, w = np.array(rows), np.array(targets), np.array(weights)
@@ -100,7 +106,7 @@ def fit_ratings(
         league = float(np.mean(list(ppg.values())))
         attack = {t: a + ppg_weight * (ppg.get(t, league) - league) for t, a in attack.items()}
     defence = {t: float(beta[2 + n + index[t]]) for t in teams}
-    return TeamRatings(mu=float(beta[0]), home=float(beta[1]), attack=attack, defence=defence)
+    return TeamRatings(mu=float(beta[0]), home=float(beta[1]), attack=attack, defence=defence, missing_xg=missing)
 
 
 def blend_odds(lam: float, odds_lam: float, weight: float) -> float:

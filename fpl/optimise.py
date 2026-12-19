@@ -66,6 +66,12 @@ class Problem:
     risk: float = 0.0
     field_eo: dict = None  # pid -> effective ownership in the field sample (spec D22)
     variance: dict = None  # pid -> variance of the first week's points
+    # Spec D53 (A7): the planner's constants as settings, so the replay can vary them.
+    week_decay: float = WEEK_DECAY
+    transfer_friction: float = TRANSFER_FRICTION
+    bench_weight: float = BENCH_WEIGHT
+    # Spec D52: chance the captain doesn't play; the vice-captain then gets the armband. 0 = no vice value.
+    vice_zero_chance: float = 0.0
 
 
 @dataclass
@@ -82,7 +88,14 @@ class Plan:
     hits: dict = field(default_factory=dict)
     free_transfers: dict = field(default_factory=dict)  # gw -> free transfers available
     expected: dict = field(default_factory=dict)  # gw -> expected XI points incl. captain/chip
+    vice: dict = field(default_factory=dict)  # gw -> vice-captain (only when vice_zero_chance > 0)
     risk_penalty: float = 0.0  # spec D24: the risk term the solver subtracted (objective excludes it)
+
+    @property
+    def score(self) -> float:
+        """What the solver maximised: expected points less the risk penalty (spec A8 D72, review S3-1).
+        `objective` has the penalty added back so reports show points; choosing between plans must not."""
+        return self.objective - self.risk_penalty
 
     @property
     def bench_boost_gw(self):
@@ -136,10 +149,12 @@ def solve(problem: Problem) -> Plan:
     allowed = {name: set().union(*ws) for name, ws in windows.items()}
     moving = G[1:] if wildcard else G  # weeks with transfer accounting
     fh_pool = {w: _free_hit_pool(P, pos, problem, w) for w in allowed["freehit"]}
-    x, y, z, s, c, b, tin, tout = ({} for _ in range(8))
+    x, y, z, s, c, b, tin, tout, vv = ({} for _ in range(9))
     for w in G:
         for p in P:
             x[p, w], s[p, w], c[p, w], b[p, w] = v.add(), v.add(), v.add(), v.add()
+            if problem.vice_zero_chance:
+                vv[p, w] = v.add()
             if w in allowed["freehit"]:
                 z[p, w] = v.add()
                 if p in fh_pool[w]:
@@ -191,11 +206,19 @@ def solve(problem: Problem) -> Plan:
             constrain({s[p, w]: 1 for p in P if pos[p] == position}, low, high)
         constrain({s[p, w]: 1 for p in P}, XI, XI)
         constrain({c[p, w]: 1 for p in P}, 1, 1)
+        if problem.vice_zero_chance:  # spec D52: one vice-captain, a starter and not the captain
+            constrain({vv[p, w]: 1 for p in P}, 1, 1)
         for p in P:
             constrain({s[p, w]: 1, z[p, w]: -1}, -1, 0)
             constrain({c[p, w]: 1, s[p, w]: -1}, -1, 0)
+            if problem.vice_zero_chance:
+                constrain({vv[p, w]: 1, s[p, w]: -1}, -1, 0)
+                constrain({vv[p, w]: 1, c[p, w]: 1}, 0, 1)
             constrain({b[p, w]: 1, z[p, w]: -1, s[p, w]: 1}, -1, 0)
             constrain({b[p, w]: 1, bb[w]: -1}, -1, 0)
+            # Spec A8 D72 (S3-3): in a Bench Boost week every benched player scores, so b is 1. Without
+            # this lower bound a large risk term could set b to 0 and drop his points and variance.
+            constrain({b[p, w]: 1, bb[w]: -1, z[p, w]: -1, s[p, w]: 1}, -1, np.inf)
         constrain({bb[w]: 1, fh[w]: 1}, 0, 1)
     for name, chip in (("bboost", bb), ("freehit", fh)):
         for weeks in windows[name]:
@@ -213,6 +236,12 @@ def solve(problem: Problem) -> Plan:
             constrain({tin[p, w]: 1, tout[p, w]: 1}, 0, 1)
         moves = {tin[p, w]: 1 for p in P}
         constrain({**moves, hits[w]: -1, ft[w]: -1}, -np.inf, 0)
+        # Spec D56 (F41): hits are exactly max(0, moves - free transfers), so a plan can't pay 4
+        # points to buy a free transfer for next week. `over` = 1 when moves exceed the free ones.
+        over = v.add()  # must stay integer: a fraction would let `hits` exceed moves - free transfers
+        constrain({hits[w]: 1, over: -SQUAD_SIZE}, -np.inf, 0)
+        constrain({hits[w]: 1, **{k: -1 for k in moves}, ft[w]: 1, over: SQUAD_SIZE}, -np.inf, SQUAD_SIZE)
+        constrain({**moves, ft[w]: -1, over: -SQUAD_SIZE}, -np.inf, 0)
         if w in problem.no_moves:
             constrain(moves, 0, 0)
         if w in allowed["freehit"]:  # the real squad stands still in a Free Hit week
@@ -234,13 +263,15 @@ def solve(problem: Problem) -> Plan:
 
     objective = np.zeros(v.size)
     for i, w in enumerate(G):
-        decay = WEEK_DECAY**i
+        decay = problem.week_decay**i
         for p in P:
             ev = problem.ev.get((p, w), 0.0) * decay
-            objective[s[p, w]] -= ev * (1 - BENCH_WEIGHT)
-            objective[z[p, w]] -= ev * BENCH_WEIGHT
+            objective[s[p, w]] -= ev * (1 - problem.bench_weight)
+            objective[z[p, w]] -= ev * problem.bench_weight
             objective[c[p, w]] -= ev
-            objective[b[p, w]] -= ev * (1 - BENCH_WEIGHT)
+            objective[b[p, w]] -= ev * (1 - problem.bench_weight)
+            if problem.vice_zero_chance:
+                objective[vv[p, w]] -= ev * problem.vice_zero_chance
         if i == 0 and problem.risk and problem.field_eo is not None:
             # multiplier m = s + c + b (they can't overlap), so m^2 = s + 3c + b and
             # (m - e)^2 = (1 - 2e)s + (3 - 2e)c + (1 - 2e)b + e^2 (the constant is left out).
@@ -253,7 +284,7 @@ def solve(problem: Problem) -> Plan:
         if w in hits:
             objective[hits[w]] += HIT_COST * decay
             for p in P:
-                objective[tin[p, w]] += TRANSFER_FRICTION * decay
+                objective[tin[p, w]] += problem.transfer_friction * decay
 
     r_idx, c_idx, values = [], [], []
     for r, coeffs in enumerate(rows):
@@ -271,7 +302,7 @@ def solve(problem: Problem) -> Plan:
     )
     if result.x is None:
         raise RuntimeError(f"no plan found: {result.message}")
-    return _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft)
+    return _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft, vv)
 
 
 SQUAD_SIZE = sum(SQUAD.values())
@@ -288,7 +319,10 @@ def free_hit_options(problem: Problem) -> list:
 
 
 def _with_free_hit(problem: Problem, week) -> Problem:
-    windows = dict(problem.chip_windows or {})
+    # Spec A8 D72 (S3-8): with `chip_windows=None` Bench Boost is allowed in any week; start from that
+    # rather than from an empty dict, which silently switched Bench Boost off.
+    windows = (dict(problem.chip_windows) if problem.chip_windows is not None
+               else _windows(problem, wildcard=not problem.start_squad))
     windows["freehit"] = [{week}] if week is not None else []
     force = dict(problem.force_chips)
     if week is not None:
@@ -310,8 +344,8 @@ def solve_best_free_hit(problem: Problem, workers: int = None) -> tuple:
     found = [(w, p) for w, p in zip(options, plans) if p is not None]
     if not found:
         raise RuntimeError("no plan found for any Free Hit option")
-    scores = {w: (p.objective if p is not None else float("nan")) for w, p in zip(options, plans)}
-    best = max(found, key=lambda wp: wp[1].objective)[1]
+    scores = {w: (p.score if p is not None else float("nan")) for w, p in zip(options, plans)}
+    best = max(found, key=lambda wp: wp[1].score)[1]  # spec A8 D72 (S3-1): risk-adjusted, as solved
     best.optimal = all(p.optimal for _, p in found)
     return best, scores
 
@@ -364,7 +398,7 @@ def bench_boost_timing(problem: Problem, workers: int = None) -> dict:
             variant = replace(problem, chip_windows=windows,
                               force_chips={**problem.force_chips, week: "bboost"})
         plan, _ = solve_best_free_hit(variant, workers)
-        timing[week] = (plan.objective, bench_uplift(plan, variant))
+        timing[week] = (plan.score, bench_uplift(plan, variant))
     return timing
 
 
@@ -378,7 +412,7 @@ def _solve_or_none(problem: Problem):
         raise
 
 
-def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft) -> Plan:
+def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft, vv=None) -> Plan:
     on = lambda idx: result.x[idx] > 0.5
     P = [p.id for p in problem.players]
     plan = Plan(objective=-result.fun, optimal=result.status == 0)
@@ -387,6 +421,8 @@ def _read_plan(result, problem, x, z, s, c, bb, fh, tin, tout, hits, ft) -> Plan
         plan.scoring_squads[w] = [p for p in P if on(z[p, w])]
         plan.starters[w] = [p for p in P if on(s[p, w])]
         plan.captain[w] = next(p for p in P if on(c[p, w]))
+        if vv:
+            plan.vice[w] = next(p for p in P if on(vv[p, w]))
         if on(bb[w]):
             plan.bench_boost_gws.append(w)
         if on(fh[w]):

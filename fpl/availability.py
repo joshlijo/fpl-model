@@ -21,18 +21,26 @@ def _return_date(news: str, reference: datetime):
     if not match:
         return None
     day, month = match.groups()
-    for year in (reference.year, reference.year + 1):
-        try:
-            when = datetime.strptime(f"{day} {month} {year}", "%d %b %Y").replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
-        if when >= reference.replace(hour=0, minute=0, second=0, microsecond=0):
+    today = reference.replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        when = datetime.strptime(f"{day} {month} {reference.year}", "%d %b %Y").replace(tzinfo=timezone.utc)
+        if when >= today:
             return when
+        # Spec A8 D70 (S1-1): a date that has passed is stale news and is dropped. Only a November or
+        # December reading of a January to June date is a new-year rollover (the 14 genuine 2027 returns
+        # in the 19 Dec 2026 data include 30 Jan and 1 Feb).
+        if reference.month >= 11 and when.month <= 6:
+            return when.replace(year=reference.year + 1)
+    except ValueError:
+        pass
     return None
 
 
-def availability(player: Player, gws: list, bootstrap: dict) -> dict:
-    """gw -> probability the player is available (0..1)."""
+def availability(player: Player, gws: list, bootstrap: dict, kickoffs: dict = None) -> dict:
+    """gw -> probability the player is available (0..1).
+
+    `kickoffs`: (team, gw) -> first kickoff, so a return date is compared with the match day and not
+    the deadline (spec A8 D70, S1-6); without it the deadline is used."""
     if player.status in ("u", "n"):
         return {gw: 0.0 for gw in gws}
     if player.status == "a" and player.chance_next in (None, 100):
@@ -42,13 +50,16 @@ def availability(player: Player, gws: list, bootstrap: dict) -> dict:
     back = _return_date(player.news, times[first])
     chance = player.chance_next if player.chance_next is not None else 0
     result = {}
+    match_day = lambda gw: (kickoffs or {}).get((player.team, gw), times[gw]).date()
     for i, gw in enumerate(gws):
         if back is not None:
             # out until the return date, then a cautious first week
-            if times[gw] < back:
+            if match_day(gw) < back.date():
                 result[gw] = 0.0
-            elif gw > first and times[gw - 1] < back and player.status != "s":
+            elif i > 0 and match_day(gws[i - 1]) < back.date() and player.status != "s":
                 result[gw] = RETURN_RAMP  # injured players often return off the bench
+            elif i == 0 and player.status != "s" and player.chance_next is not None:
+                result[gw] = player.chance_next / 100  # S1-6: FPL's own chance for the coming week
             else:
                 result[gw] = 1.0
         elif i == 0:
@@ -80,7 +91,7 @@ def yellow_ban_risk(ctx, profiles: dict, gws: list) -> dict:
     for pid, prof in profiles.items():
         player = ctx.players[pid]
         yellows = sum(h["yellow_cards"] for h in player.history)
-        played = len(ctx.team_matches_before(player.team, ctx.as_of_gw))
+        played = sum(f.finished for f in ctx.team_matches_before(player.team, ctx.as_of_gw))  # spec A8 D70 (S1-9)
         left = BAN_CUTOFF_MATCH - played
         if yellows >= BAN_YELLOWS or yellows + left < BAN_YELLOWS or left <= 0:
             continue

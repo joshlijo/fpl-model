@@ -63,8 +63,13 @@ The plan tries each Free Hit week as a separate solve and runs them in parallel;
 | Tonight's price changes | `fpl/prices.py` |
 | Report | `fpl/report.py` |
 | Backtest and tuning | `fpl/backtest.py` |
+| Past seasons for backtests (`fpl archive`, then `fpl backtest --season 2024-25` or `fpl compare --seasons ...`); read-only, kept in `data/archive/` and never committed (spec D61–D64) | `fpl/archive.py` |
 
 The `-W ignore` hides spurious floating-point warnings that numpy 2.0 prints on macOS's Accelerate library; the results are finite (checked).
+
+## Credits
+
+Past-season data for backtests comes from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League) (MIT code; the data belongs to the FPL site and Understat). It is downloaded to `data/archive/` on your machine and is not part of this repository.
 
 ## Licence
 

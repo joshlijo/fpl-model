@@ -27,7 +27,7 @@ def joshua_rank(raw: dict) -> int:
 def sample_pages(rank: int, gw: int, seed: int = SEED) -> list:
     """Standings pages to draw for a band around `rank`; redrawn each gameweek (D21)."""
     lo, hi = (max(1, int(rank * f / PAGE_SIZE)) for f in BAND)
-    return sorted(random.Random(seed * 1000 + gw).sample(range(lo, hi + 1), PAGES))
+    return sorted(random.Random(seed * 1000 + gw).sample(range(lo, hi + 1), min(PAGES, hi - lo + 1)))
 
 
 def sample_managers(rank: int, gw: int, day: str = "", log=print) -> list:
@@ -73,6 +73,21 @@ def multipliers(picks: dict) -> dict:
     return {pid: m for pid, m in mult.items() if m}
 
 
+CHIP_NAMES = {"freehit": "Free Hit", "bboost": "Bench Boost", "3xc": "Triple Captain"}
+MISSING_WARN = 0.05  # A8 D73: warn when more than this share of the sample has no picks
+
+
+def chip_counts(all_picks: list) -> dict:
+    """Managers per chip (Free Hit, Bench Boost, Triple Captain) among those with picks (A8 D73).
+    A Free Hit squad lasts one week, so it is shown, not corrected (Joshua, 19 Dec 2026, Q20)."""
+    counts = {}
+    for picks in all_picks:
+        chip = picks.get("active_chip") if picks else None
+        if chip in CHIP_NAMES:
+            counts[chip] = counts.get(chip, 0) + 1
+    return counts
+
+
 def effective_ownership(all_picks: list) -> dict:
     """Mean multiplier per player across managers (D22). Managers without picks are skipped."""
     present = [p for p in all_picks if p]
@@ -92,7 +107,15 @@ def fetch_field(raw: dict, gws: list, day: str = "", log=print) -> dict:
     out = {}
     for gw in gws:
         out[gw] = [manager_picks(m, gw, day) for m in managers]
-        log(f"field: GW{gw} picks for {sum(p is not None for p in out[gw])} of {len(managers)}")
+        have = sum(p is not None for p in out[gw])
+        log(f"field: GW{gw} picks for {have} of {len(managers)}")
+        if managers and (len(managers) - have) / len(managers) > MISSING_WARN:
+            log(f"field: WARNING {len(managers) - have} of {len(managers)} managers have no GW{gw} picks "
+                f"(over {MISSING_WARN:.0%}); the field may be thin or a fetch is failing")
+        chips = chip_counts(out[gw])
+        if chips:
+            log(f"field: GW{gw} chips in the sample: "
+                + ", ".join(f"{CHIP_NAMES[c]} {n}" for c, n in chips.items()) + " (shown, not corrected)")
     return out
 
 

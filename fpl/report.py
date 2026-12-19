@@ -5,7 +5,7 @@ from .planner import LOWER_RISK, Scenarios
 from .prices import price_watch
 from .projection import Projection
 from .risk import _scorers, compare, field_risk
-from .state import TeamState
+from .state import TeamState, _unused
 
 POSITION_NAMES = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 CAPTAIN_ROWS = 6
@@ -64,9 +64,11 @@ def squad_table(ctx: Context, proj: Projection, plan: Plan, state: TeamState) ->
         price = state.selling.get(pid, p.price)
         total = sum(proj.mean(pid, w) for w in proj.gws)
         rng = f"{s.p10:.0f}–{s.p90:.0f}" if s else "–"
+        no_data = not p.history  # spec A8 D68 (S2-5): a 0.0 here means "never played", not "expected nothing"
+        now, whole = ("no data", "no data") if no_data else (f"{proj.mean(pid, gw):.1f}", f"{total:.1f}")
         lines.append(
             f"| {POSITION_NAMES[p.position]} | {_name(ctx, pid)} v {_opponents(ctx, p.team, gw)} "
-            f"| £{price:.1f}m | {proj.mean(pid, gw):.1f} | {rng} | {p.raw.get('ep_next') or '–'} | {total:.1f} "
+            f"| £{price:.1f}m | {now} | {'–' if no_data else rng} | {p.raw.get('ep_next') or '–'} | {whole} "
             f"| {role} |"
         )
     return lines
@@ -86,17 +88,34 @@ def weekly_table(ctx: Context, proj: Projection, plan: Plan) -> list:
     return lines
 
 
+ROTATION_RETEST_GW = 19  # spec D41: rotation after short gaps is retested from here
+
+
+def score_note(gw: int) -> str:
+    """The note under the plan table; reads WEEK_DECAY so it can't drift from the planner (spec A8 D76)."""
+    deferred = f"deferred to GW{ROTATION_RETEST_GW}" if gw < ROTATION_RETEST_GW else "still deferred"
+    return (
+        f"The planner score is expected points with later weeks discounted (×{WEEK_DECAY} a week), minus hits "
+        "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
+        f"'vs best' compares GW{gw} on the same simulated matches. Scores within about 0.5 are a tie: "
+        "the solver stops within 0.1% of the best possible. FPL's ep_next is shown for comparison "
+        "only; it isn't used (it has no history to test). This week's start chances use the net "
+        "transfers so far for players without injury news (spec D42). Rotation after short gaps "
+        f"(festive fixtures, European weeks) isn't modelled yet (spec D41, {deferred})."
+    )
+
+
 def captain_table(ctx: Context, proj: Projection, plan: Plan, eo: dict = None) -> list:
     gw = proj.gws[0]
     field_col = " Field effective ownership |" if eo is not None else ""
     lines = [f"| Player | Expected pts | Chance of 10+ | Ownership |{field_col}",
              "|---|---|---|---|" + ("---|" if eo is not None else "")]
     for pid in sorted(plan.starters[gw], key=lambda p: -proj.mean(p, gw))[:CAPTAIN_ROWS]:
-        s = proj.summaries[pid, gw]
+        s = proj.summaries.get((pid, gw))  # spec A8 D76 (S4-5): a player with no summary shows dashes
         field_cell = f" {eo.get(pid, 0.0):.0%} |" if eo is not None else ""
+        mean_cell, ten_cell = (f"{s.mean:.1f}", f"{s.p_double_digits:.0%}") if s else ("–", "–")
         lines.append(
-            f"| {_name(ctx, pid)} | {s.mean:.1f} | {s.p_double_digits:.0%} | {ctx.players[pid].ownership:.1f}% |"
-            + field_cell
+            f"| {_name(ctx, pid)} | {mean_cell} | {ten_cell} | {ctx.players[pid].ownership:.1f}% |" + field_cell
         )
     return lines
 
@@ -124,7 +143,9 @@ def alternatives_table(ctx: Context, proj: Projection, sc: Scenarios, eo: dict =
 
 def draft_table(ctx: Context, proj: Projection, sc: Scenarios, draft: list, eo: dict = None) -> list:
     gw = proj.gws[0]
-    rows = [("Best squad", sc.best), ("Template core (all >50% owned)", sc.template)]
+    rows = [("Best squad", sc.best)]
+    if sc.template is not None:  # spec A8 D76 (S3-6): no row when that squad could not be built
+        rows.append(("Template core (all >50% owned)", sc.template))
     rows += [("Your draft as is", sc.draft)]
     rows += [(f"Draft with {k} changes", plan) for k, plan in sc.fewest_changes.items()]
     lines = [
@@ -200,6 +221,25 @@ def bench_boost_lines(sc: Scenarios) -> list:
             *lines, ""]
 
 
+def triple_captain_lines(ctx: Context, proj: Projection, plan: Plan, state: TeamState) -> list:
+    """Spec D54 (Joshua, 15 Dec 2026): what a Triple Captain would add in each week of an unused
+    window inside the plan. A table for the call, not planned by the optimiser."""
+    windows = [w for w in ctx.bootstrap.get("chips", []) if w["name"] == "3xc"]
+    weeks = sorted({
+        gw for w in _unused(windows, state.chips_used)
+        for gw in proj.gws if w["start_event"] <= gw <= w["stop_event"]
+    })
+    if not weeks:
+        return []
+    lines = ["| Week | Captain | Triple Captain adds (expected pts) |", "|---|---|---|"]
+    for gw in weeks:
+        lines.append(f"| GW{gw} | {_name(ctx, plan.captain[gw])} | {proj.mean(plan.captain[gw], gw):.1f} |")
+    return ["## Triple Captain timing", "",
+            "What the chip adds is the captain's expected points a second time. The weeks look alike "
+            "because the plan sees only eight; a double gameweek later may be worth more, and the "
+            "planner doesn't weigh saving the chip.", "", *lines, ""]
+
+
 def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, generated: str,
            draft: list = None, eo: dict = None, risk: float = 0.0, field_size: int = 0) -> str:
     gw = proj.gws[0]
@@ -238,15 +278,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
             + (f"; this report's plans use risk {risk}." if risk else "; the others use 0 (expected points only)."),
             "",
         ]
-    note = (
-        "The planner score is expected points with later weeks discounted (×0.9 a week), minus hits "
-        "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
-        f"'vs best' compares GW{gw} on the same simulated matches. Scores within about 0.5 are a tie: "
-        "the solver stops within 0.1% of the best possible. FPL's ep_next is shown for comparison "
-        "only; it isn't used (it has no history to test). This week's start chances use the net "
-        "transfers so far for players without injury news (spec D42). Rotation after short gaps "
-        "(festive fixtures, European weeks) isn't modelled yet (spec D41, deferred to GW19)."
-    )
+    note = score_note(gw)
     timing = ", ".join(f"{k} {v:.0f} s" for k, v in sc.solve_seconds.items())
     plans = [("best", sc.best), *sc.alternatives.items(), ("draft", sc.draft), ("template", sc.template),
              *[(f"{k} changes", p) for k, p in sc.fewest_changes.items()]]
@@ -276,6 +308,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
         "",
         *free_hit_lines(sc),
         *bench_boost_lines(sc),
+        *triple_captain_lines(ctx, proj, best, state),
         "## Price changes tonight",
         "",
         *price_lines(ctx, best, state, gw),

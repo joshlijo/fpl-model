@@ -6,6 +6,38 @@
 
 Stage 1 is committed (`58e054a`). It projects points for GW12–19 and plans the squad, XI, captain, transfers and Bench Boost. Stage 2 does three things Joshua chose: **(1) a full backtest and tuning, (2) fix the under-rated attackers, (3) fuller rank-risk numbers.** Each part gets one commit, made only when Joshua asks, with no co-author lines and nothing pushed.
 
+## GW16 dry run (15 Dec 2026)
+
+Joshua ran the GW16 plan early, for fun. Not the real run: he runs it around 19 Dec, so news and prices will have moved.
+
+| Item | Value |
+|---|---|
+| Plan | Tavernier (BOU) → Gibbs-White (NFO), 0 hits, captain Gibbs-White 5.7 (Groß 5.6). Roll scores 58.3 v 59.5, sd 12.6: a coin flip. |
+| Why | Model GW16–23: Tavernier 29.1, Gibbs-White 40.4. Goal share 15.2% v 20.5% at the same 0.36 xG/90; Tavernier was taken off early in GW13–15 (28, 75, 71 min) and his xGI fell to 0.04–0.31. |
+| Correction | The "six conceded" was Coventry (0-6 v Villa), not Bournemouth. Tavernier is a midfielder. BOU host Coventry in GW16. |
+| Open | No team news found. Not checked: why the model sells Tavernier rather than Rogers. Decision is Joshua's. |
+
+## Review and spec A7 (15 Dec 2026)
+
+Joshua asked how to make the model better and for a code review. Findings: `docs/2026-12-15-code-review.md`. Plan: spec A7 (D47–D60, approved 15 Dec 2026; decisions stay provisional until measured). Prediction is at its ceiling (correlation about 0.39, a perfect model with this spread about 0.39), so A7 goes decision layer first, then fixes, past-season data, evaluation. GW16 freeze: no model or planner change on `main` before he runs GW16 (about 19 Dec); work goes on a branch.
+
+## A7 part 1 built (15 Dec 2026)
+
+On branch `a7-part1`, not committed, `main` untouched (GW16 freeze). New commands: `fpl backtest --horizon K`, `fpl replay`, `fpl diagnose bench|chips|prices`. Results are in spec A7, F46–F52. Headlines: replay model manager 769 v last-5 form 486 net points over GW4–15 (+23.6 ± 4.4 a week); planner constants (`WEEK_DECAY`, friction, bench weight, horizon) are all inside noise; auto-subs are worth about 4.3 points a week against 0.78 in the planner. Joshua's choices on D52, D54, D55 are open.
+
+## Update after GW15 (15 Dec 2026)
+
+GW14 and GW15 results against the plan. GW15 figures are before FPL's final data check.
+
+| Item | Value |
+|---|---|
+| GW14 (Bench Boost) | 73 pts, plan 72.5, average 48. |
+| GW15 (Free Hit) | 51 pts, plan 63.7, average 52. The squad it replaced would have scored 57, both with the pre-deadline roll XI (captain Barnes) and with captain Tavernier. |
+| Lesson | A Free Hit 9.6 ahead on expectation (sd 18.9, about a 3 in 10 chance of losing) still lost by 6. No model change from one week. |
+| Watch | Rudoni (projected 5.4, scored 2; Coventry lost 0-6 to Aston Villa): check how Villa's attack was rated. |
+| Kept | Captain and picks stay on maximum expected points (15 Dec). |
+| Retest after GW19 | The A6 list below, plus the Watch row. |
+
 ## Update after A6 part 3 (2 Dec 2026)
 
 Part 2 is committed (`753d6e2`). Part 3 (D45, odds) is built and tested, not adopted, and not committed.

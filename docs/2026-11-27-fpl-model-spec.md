@@ -18,7 +18,7 @@ A small Python tool that pulls the official FPL API, projects every player's poi
 | # | Decision | Why | Options considered | Status |
 |---|---|---|---|---|
 | D1 | Python 3.9 (the system version) with numpy, scipy and pytest in a local `.venv`. No pandas. | scipy's `milp` solves the squad problem; already proven in the scratch script. Fewest dependencies. | uv + Python 3.12 (uv isn't installed); pandas (convenient, but not needed); PuLP (another solver dependency) | provisional (Claude's call) |
-| D2 | Data comes only from the public FPL API: `bootstrap-static`, `fixtures`, `element-summary/{id}` for every player, and Joshua's `entry` endpoints. Raw JSON is cached under `data/raw/<date>/` (git-ignored). Fetches are polite: one at a time, a short pause, a browser-like User-Agent with no personal details. | Free, stable, has game-by-game xG, xA, minutes, BPS and defensive contributions. Caching makes reruns and backtests fast. | Betting odds (sharper, needs an API key); Understat/FBref (fragile scraping) | decided (Joshua) |
+| D2 | Data comes only from the public FPL API: `bootstrap-static`, `fixtures`, `element-summary/{id}` for every player, and Joshua's `entry` endpoints. Raw JSON is cached under `data/raw/<date>/` (git-ignored). Fetches are polite: one at a time, a short pause, a browser-like User-Agent with no personal details. | Free, stable, has game-by-game xG, xA, minutes, BPS and defensive contributions. Caching makes reruns and backtests fast. | Betting odds (sharper, needs an API key); Understat/FBref (fragile scraping) | decided (Joshua); **revised (15 Dec 2026, A7 D61):** past seasons may also be read from the vaastav archive, read-only |
 | D3 | Each player's rates (xG, xA, defensive contributions, saves, BPS per 90) are weighted averages of recent games, with older games fading out (start with a 6-gameweek half-life). Rates are pulled towards a prior for the player's position and price, more strongly when the player has few minutes. | Recent form matters, but 2–3 games is mostly noise. Pulling towards a prior stops a lucky cameo from looking elite. | Season averages (today's script, ignores form); last-5 only (too noisy) | provisional, tuned in D11. **Revised (27 Nov 2026, A1):** the prior's peer group uses each player's price at the cutoff (`value` in the last history row before it), not today's price, which was a look-ahead in backtests. |
 | D4 | Minutes model: from each player's last games, estimate the chance the player starts, the chance of 60+ minutes after starting, and the chance of a cameo. Multiply by the FPL injury chance (`chance_of_playing_next_round`) for the next gameweek, and assume recovery after that unless suspended or out long-term. | Minutes drive 2 appearance points, clean sheets and every attacking return. Rotation is the biggest gap in today's script. | Season minutes share (today's script) | provisional. **Revised (27 Nov 2026, A1):** minutes half-life 4 → 2 gameweeks after tuning (D18). In backtests it may partly stand in for the missing injury flags, so it wasn't taken below 2. **Revised (27 Nov 2026, A4):** the start chance is shrunk towards the position's start rate (D26), because raw frequencies from about 2.4 weighted games sit at exactly 0 or 1. |
 | D5 | Team strength: each team gets an attack and a defence rating, plus a home advantage, fitted to match-by-match xG (summed from player histories) with older matches fading. A Poisson model then gives each team's expected goals in every fixture. | Ratings react to form (e.g. Bournemouth's run) and account for who each team has played. Fitting to xG is steadier than fitting to goals. | Season xG averages (today's script); FPL's 1–5 difficulty ratings (too coarse) | provisional. **Revised (27 Nov 2026, A1):** ridge 4 → 1 after tuning (D18). |
@@ -60,6 +60,8 @@ If stage 1 runs late, D7's bonus ranking and D8's simulation drop to stage 2 (us
 | A5 | 30 Nov 2026 | Adds D27–D32. Revises D10, D15; F13 and F14 move into scope. | The planner only handles a wildcard first week. GW12 showed team ratings too spread out (F13) and forward assists under-predicted (F14). | approved (30 Nov 2026) |
 | A3 | 27 Nov 2026 | Adds D21–D24. Revises D9, D15. D21–D24 revised and built 2 Dec 2026. | Stage 2 part 3: the "vs field" number wasn't believable (+20) because ownership and captaincy were guesses. | approved (27 Nov 2026) |
 | A6 | 1 Dec 2026 | Adds D33–D46, F18–F31, C1–C9, Q8–Q11. Revises D2 (part 3 only), D17 (MAE gate, for A6 only, via D34); revisits D7 (D39). D34 and D35 revised 1 Dec 2026 during part 1; D36–D38 results 2 Dec 2026; part 2 (D39–D44) results 2 Dec 2026; part 3 (D45) result 2 Dec 2026. | Joshua wants more features tested: team form, home/away, set pieces, rotation, the table, the crowd, odds. GKP and DEF are under-spread, and attack ratings are nearly flat. | approved (1 Dec 2026) |
+| A7 | 15 Dec 2026 | Adds D47–D64, F35–F53, C10–C13, Q12–Q16. Revises D2 (part 3, approved 15 Dec 2026, D61), D34 (holdout, via D49). | Joshua asked how to make the model better and for a code review. Prediction is at its ceiling (F35), so A7 goes to the decision layer first, then fixes, data and evaluation. Review: `docs/2026-12-15-code-review.md`. | approved (15 Dec 2026) |
+| A8 | 19 Dec 2026 | Adds D65–D79, F58–F66, C14–C20, Q17–Q21. Revises nothing. Spec: `docs/2026-12-19-a8-code-review-spec.md`. | Code review of `fpl/` in four sections: 40 findings, 13 important. | approved (19 Dec 2026); decisions provisional; no code yet |
 
 ### Conflicts and findings raised before the amendments
 
@@ -235,3 +237,179 @@ If stage 1 runs late, D7's bonus ranking and D8's simulation drop to stage 2 (us
 | Q9 | Where A3 (the field, D21–D24) goes: after A6 part 1, after all of A6, or dropped. Answered 1 Dec 2026: after A6 part 1. | Joshua |
 | Q10 | Part 3: which odds source, if any meets the D45 checks. Answered 2 Dec 2026: football-data.co.uk (free, no account; this season's pre-deadline odds allow a backtest; no licence stated, so personal use with credit). The Odds API's free tier has no history, so it couldn't be backtested. | Joshua, at part 3 |
 | Q11 | Approve A6 as written. Answered 1 Dec 2026: approved. | Joshua |
+
+### A7 — Better decisions, then better predictions (15 Dec 2026)
+
+**Bottom line.** Point prediction is near its ceiling: a perfect model with this model's spread would correlate about 0.39 with actual points, and ours is 0.39 (F35). More tuning of rates and ratings can't move that. A7 therefore starts with the decision layer (planner, captain, bench, chips) and the tests that can judge it, then fixes three known prediction gaps, then adds past-season data, then tightens how we test. One part at a time, each with its own commit made only when Joshua asks. Nothing changes on `main` before the GW16 run (D48).
+
+**Context.** GW15 is final in the 15 Dec cache. Joshua asked (15 Dec 2026) how to make the model "better, better, better", for a code review, and for the questions as multiple choice. His answers: all four tracks, one by one, decision layer first; propose past-season data; freeze for GW16; produce both a review report and this amendment. Evidence below comes from read-only scripts calling `fpl.backtest` on the 15 Dec cache, seeds 12 and 1 (same method as C4). Each part repeats its numbers with the real `fpl backtest` and `fpl compare` commands before anything is adopted.
+
+**Conflicts raised.**
+
+| # | Conflict | Resolution |
+|---|---|---|
+| C10 | D2 says FPL API only. Part 3 adds past-season data. | D58 revises D2 for part 3 only, after Joshua approves the licence and coverage check (Q14, Q15). |
+| C11 | D46 and the fpl-gameweek skill say no model change on deadline day, and Joshua runs GW16 on 19 Dec. | D48: work on a branch; only docs on `main` until the GW16 run. |
+| C12 | D34's gates (correlation ±1 se on GW8–12) were reused for about 45 decisions on the same weeks (F42). | D49 adds a holdout; earlier results stand as judged. |
+| C13 | D32 says real commands, not scratch scripts. The findings below came from read-only scripts. | Same as C4: nothing is adopted from them. Each part re-measures with `fpl backtest`, `fpl compare` or a new real command. |
+
+**Findings.**
+
+| # | Finding | Evidence |
+|---|---|---|
+| F35 | Prediction is at its ceiling. The model's own simulated noise (mean variance 7.1–7.3) against the spread of its predictions (variance 1.3) implies a perfect-model correlation of 0.38–0.40 on GW10, 12, 14, 15. Actual: 0.39 over GW4–15 (last-5 form 0.32, season average 0.32), and 0.31–0.47 by week. | `fpl.backtest.week_rows`, `project()` summaries, 15 Dec cache. |
+| F36 | Out of sample (GW13–15, never used for tuning), the adopted changes mostly don't show. Turning off: crowd (D42) −0.0049 correlation, squared error +0.016 (it helps); `start_prior` 0: squared error +0.077 (helps); old ridge 1/1: −0.0050 (helps). Goals shape, defcon shape, saves prior, assist factor and own-goal share: within ±0.0018 (neither helps nor hurts). On GW4–12 the same switches move correlation by −0.0149 (crowd) and at most ±0.0013 (the five small ones); old ridge 1/1 is +0.0019 there, so it is mixed. | 12 variants × 2 seeds; GW13–15 about 1,100 player-games. |
+| F37 | Three source gaps, GW4–15 pool (predicted v actual points a game): clean sheets 0.306 v 0.378 (−19%; GKP 0.91 v 1.05, DEF 0.58 v 0.70), defcon 0.152 v 0.193 (−21%), cards and other 0.096 v 0.124 (−23%). Part of the clean-sheet gap is code: `simulate.py:139` needs the team to concede nothing all match, but FPL gives the clean sheet if the player left before the goal. 17 of 434 keeper and defender clean sheets (3.9%) came with the team conceding. Only yellow cards are modelled (`simulate.py:162`); red cards, penalties saved and missed are not. | `fpl.backtest` sources; history rows and fixtures. |
+| F38 | Team level, 240 team-sides: predicted goals 1.462, actual 1.392, xG 1.515; P(0 goals) predicted 0.252, actual 0.279; team xG slope 0.76. Goals run about 5% below the prediction and P(0) about 10% below, which probably explains much of the rest of the clean-sheet gap (not yet split). Raising the goal level was rejected under D35 (4) because it lowers correlation, though it moves the mean towards the truth (F27). | `run_teams`, `team_slopes`. |
+| F39 | The backtest scores one week ahead (`backtest.py:119–122`, `project(ctx, [gw], …)`), but the planner sums 8 weeks. Untested: later-week projections, `WEEK_DECAY` 0.9 (`optimise.py:24`), `HORIZON_WEEKS` 8, `TRANSFER_FRICTION` 0.5, `BENCH_WEIGHT` 0.05 (`optimise.py:22–23`). The bench is valued at 5% of its points whatever auto-subs would give, and the vice-captain has no value. There is no price-rise term. | Code read. |
+| F40 | Second-half chips are never planned. `chips_left` skips any chip whose window ends after the horizon (`state.py:52`), and only Bench Boost and Free Hit are plannable (`state.py:16`). From GW20 the horizon (to GW23) includes the new Wildcard, Triple Captain, Bench Boost and Free Hit windows. The plan can't say "Triple Captain in GW22". | `state.py`; `reports/gw16-plan.md`. |
+| F41 | In the free-transfer roll-over (`optimise.py:225`) `hits` is only bounded from below, so an unneeded hit raises next week's free transfers. A plan could pay 4 points to buy one. Unlikely to be chosen, but it is a modelling slip. | Code read; to be confirmed with a test in D56. |
+| F42 | About 45 decisions (D18–D46) were tuned or gated on the same 9–12 weeks. Gates are ±0.002 correlation; weekly correlation has a standard deviation of about 0.07. Paired differences help, but a swept-up false positive is likely among the small adoptions (F36). | Spec D17–D46; weekly corr. 0.31–0.53. |
+| F43 | Decision-level evidence, information only (12 weeks): the model's top-ranked player each week scored 9.4 points on average (predicted 5.7); the top pick by last-5 form scored 3.7, by season average 4.2. Top 3: 6.1 v 4.2 and 4.0. The top band (predicted 5.5+) scored 8.6 on 13 games, the band below (5–5.5) 3.5 on 28: noise, not a calibration claim. | `rows.pkl`, GW4–15. |
+| F44 | The crowd signal (D42) is measured in the backtest on the whole pre-deadline window. A live plan sees only the window so far, so a plan run early understates it. | `backtest.py:121`; `players.py:221`. |
+| F45 | Unknown-return injuries are assumed to be back after 2 gameweeks (`availability.py:7, 57–63`). This can't be tested: the API holds no historical flags, and the cache keeps one snapshot per day the model was run. | Code read; `data/raw/` has 7 days. |
+
+**Decisions.**
+
+| # | Decision | Why | Options considered | Status |
+|---|---|---|---|---|
+| D47 | **Order.** Part 1: decision layer, with the tests that judge it (D50, D51). Part 2: prediction fixes (D57). Part 3: past-season data (D58). Part 4: evaluation discipline and engineering (D59). One commit per part, made only when Joshua asks, no co-author lines. | F35: the decision layer has the headroom; evaluation tools come with part 1 because its changes can't be judged without them. | Fixes first (gains about 0.00x correlation); data first (slowest payoff); evaluation only (changes nothing yet) | provisional (Joshua: all four, one by one, decision layer first; Claude's call: tools inside part 1) |
+| D48 | **GW16 freeze.** No change to projections or the planner on `main` before Joshua runs GW16 (about 19 Dec). Work on a branch. Docs may change on `main`. After GW16, merge a part only when it passes its bar. | C11; keeps the GW16 call on the committed model. | Zero-risk fixes only; no freeze | decided (Joshua, 15 Dec 2026) |
+| D49 | **Holdout.** GW13 onwards is held out for everything adopted from A7: a change must pass D34 on GW4–12 and then not worsen correlation or squared error on the weeks after GW12 by more than 1 se (3 weeks now; it grows each week). After GW19 the earlier retests (D36–D38, D41, D44, D45) use it too. | F36, F42, C12. | Keep D34 only; fresh-season data only (part 3) | provisional (Claude's call) |
+| D50 | **Multi-week-ahead backtest.** For each week w from GW4, project w to w+k−1 for k = 1, 4, 8 from data before w, flags off, and score the summed points. Report correlation, bias by position and slope against last-5 and season per-game baselines scaled the same way. No pass or fail at first: it sets the baseline. Command: `fpl backtest --horizon K`. | F39: the plan is built on sums the backtest has never scored. | One week only (today) | provisional (Claude's call) |
+| D51 | **Plan-level backtest.** Replay the planner week by week from GW4 with a model manager (£100m squad picked at GW4, real free-transfer and hit rules, no chips) against a form manager (same planner on last-5 points per game) and against Joshua's actual points. Realised points and rank-style margins. Reported as a sanity check, not a gate: 12 weeks of one run is noisy, so the difference is shown with its standard error. Each solve is about 20 s without a Free Hit search. | F39, F43: this is the only test that exercises captain, transfers and hits together. | Gate on it (too noisy); skip it (no decision-level evidence) | provisional (Claude's call); baseline manager definition: **decided (Joshua, 15 Dec 2026):** last-5 points per game; transfers and hits only, no chips (Q12) |
+| D52 | **Bench and vice-captain value.** Diagnose first: from the simulated samples, how many points do auto-subs and the vice-captain add to a typical plan, and how far is that from `BENCH_WEIGHT` 0.05 and nothing for the vice? Candidate fixes (a simulated XI value with auto-subs for the first week; a fitted weight for later weeks) go to Joshua as choices with the numbers. **Bar:** D34 unchanged by construction (projections don't move), and the plan-level backtest (D51) doesn't get worse. | F39. Bench order matters in the weekly call and in Bench Boost timing. | Leave at 0.05 | provisional |
+| D53 | **Planner constants.** `WEEK_DECAY`, `HORIZON_WEEKS`, `TRANSFER_FRICTION` tested one at a time on D50 and D51, on 2 seeds. Each is kept only if it is no worse on the holdout (D49); a constant that D51 can't separate from noise stays as is and is logged as tested. | Memory lists them as untested; the weekly call depends on them. | Leave untested | provisional |
+| D54 | **Second-half chips.** Diagnose first: what a plan does when it can see GW20–23 with the new chip windows. Candidates: a Triple Captain and Wildcard timing table in the report, like the Bench Boost table; or planning them inside the optimiser with an opportunity value for chips kept. Joshua chooses the form after the numbers. | F40. Triple Captain is worth about one captain's expected points above the armband (about 5–6); the Wildcard is larger. | Leave unplanned | provisional; form is Q13 |
+| D55 | **Price changes.** Diagnose first: how well net transfers and `price_change_projections` predict rises and falls in the cached snapshots, and what a rise is worth over the horizon (budget carried forward). Any term is a small, separate setting, off unless it passes D49. | Team value compounds; no term exists today (D13 report only). | Leave as a report line | provisional |
+| D56 | **Free-transfer roll-over.** Fix F41: make `hits` equal max(0, moves − free transfers) in the roll-over constraint, with a test that a plan can't pay for a free transfer. Compare plans before and after on the GW12–16 states: if none changes, it is a pure fix. | F41. | Leave (harmless in practice) | provisional |
+| D57 | **Prediction fixes (part 2).** (a) A clean sheet needs no goals conceded while the player is on the pitch, not all match. (b) Red cards, penalties saved and penalties missed join "cards and other", from rates measured before the cutoff. (c) Revisit the goal level with the F27 argument (a bias gate, since correlation can't see a level). **Bar:** D34 and D49; clean-sheet points predicted within 10% of actual (from −19%). Each tested one at a time, on top of the ones kept. | F37, F38. | Leave as is | provisional |
+| D58 | **Past-season data (part 3).** Revises D2 for this part only, if Joshua approves. Before any code: the licence and terms of the archive (the public vaastav Fantasy-Premier-League repository is a copy of this same API; I haven't read its licence), which seasons carry xG and defensive contributions, and how players and teams map across seasons (`code` in `bootstrap-static`). What it would unlock: the D18 grid and the held-over retests (D36, D38, D41) on many seasons of weeks instead of 12; last-season priors for returning and new players; a long-memory term in team ratings. | F42; D41's festive rotation can't wait until GW19. | API only (D2); only the season totals in `history_past` | provisional (Joshua: propose it); Q14 and Q15 answered (Joshua, 15 Dec 2026); built under D61–D64 |
+| D59 | **Evaluation and engineering (part 4).** Regenerate `docs/backtest-results.md` after each part (it stops at GW12). Archive each day's `bootstrap-static` with a small command so historical injury flags exist for later (F45). Add a test that the optimiser is optimal on a tiny problem against brute force. Split `tests/test_core.py` (991 lines) by module. Commit the handoff edits. | F45, F42; review items R-series. | None | provisional |
+| D60 | **Run near the deadline.** The crowd signal grows through the transfer window (F44), so the real weekly plan is run in the last hours before the deadline, after team news, and the earlier run is a draft. Added to the fpl-gameweek skill's step 2. | F44; costs nothing. | Run early and add nothing | provisional (Claude's call) |
+| D61 | **Archive allowed, read-only (revises D2).** Past seasons 2022-23 to 2025-26 may be read from the vaastav archive (MIT code; the data belongs to the FPL site and Understat). Files are downloaded by a command into `data/archive/<season>/` (git-ignored, never committed or redistributed); the README credits the archive. The `xP` column is never read (scraped after the match). | F53+: 2022-23 onward has xG, xA, xGC and starts; defensive contribution only from 2025-26. Pre-2022 seasons have no xG, so they add nothing the model uses. | API only (D2); all ten seasons (no xG before 2022-23) | provisional (Joshua approved the revision) |
+| D62 | **Convert, don't rebuild.** `fpl/archive.py` turns one season into the API's shape (`bootstrap` with teams, elements and events; `fixtures`; `histories`) so `build_context`, `project` and the backtest run unchanged. Each season stands alone: no player link across seasons yet. Positions map from the `position` text; team ids from `teams.csv`; price is `value`; injury flags stay off (D19). | Reuses every tested path and keeps D19's look-ahead test meaningful. A new pipeline would duplicate the model. | A second pipeline for archives; cross-season player linking by name (later, for last-season priors) | provisional (Claude's call) |
+| D63 | **Acceptance for the converter.** For each season: point sources reconcile to `total_points` (the D25 check, 0 mismatches), fixture scores match the sum of player goals, and the converted GW1–3 rows give the same D20 pool shape as the live data. A season that fails is excluded and the reason written down. Scoring uses today's table with the defensive-contribution rule off before 2025-26. | The archive was not built for this model; a silent mismatch would corrupt every result. | Trust the files | provisional (Claude's call) |
+| D64 | **Use.** `fpl backtest --season S` and `fpl compare --seasons ...` run the same walk-forward on a past season; results pool across seasons with the se taken over weeks. A previously rejected setting (D36–D38, D41, D44, D45, `goal_level`) is adopted only if it passes D34 pooled over the usable past seasons (2023-24 to 2025-26; 2022-23 fails D63, `starts` is missing for GW1–15) **and** D49 on GW13+ of 2026-27. Defensive-contribution settings are judged on 2025-26 only. Past seasons never feed fitting of the current model's constants, only checks. | Twelve weeks could not separate effects of 0.001 in correlation; about 150 weeks can. | Re-tune the grid on past seasons (risks fitting last seasons' quirks) | provisional (Claude's call) |
+
+**Open questions (A7).**
+
+| # | Question | Who answers |
+|---|---|---|
+| Q12 | D51: what is the form manager, and are chips in the replay? Answered 15 Dec 2026: last-5 points per game; no chips. | Joshua |
+| Q13 | D54: report table only, or plan second-half chips inside the optimiser, once the diagnosis numbers are in? | Joshua, at part 1 |
+| Q14 | D58: is the archive's licence acceptable for personal use with credit, as with football-data.co.uk (Q10)? | Joshua, after I read it. **Answered (15 Dec 2026):** MIT code, data owned by the FPL site and Understat; private read-only use accepted (D61) |
+| Q15 | D58: approve revising D2 for part 3. | Joshua. **Answered (15 Dec 2026): approved**, "Revise D2 and build a loader" |
+| Q16 | Approve A7 as written. Answered 15 Dec 2026: approved. | Joshua |
+
+#### A7 part 1 results (15 Dec 2026, branch `a7-part1`, real commands on the 15 Dec cache)
+
+Built: `fpl backtest --horizon K` (D50), `fpl replay` (D51), planner constants as `Problem` fields (D53), the free-transfer fix (D56), `fpl diagnose bench|chips|prices` (D52, D54, D55). 76 tests pass; defaults and projections are unchanged. Not committed.
+
+| # | Finding | Evidence |
+|---|---|---|
+| F46 | The model's advantage grows with the horizon, so the planner's multi-week sums are sound. Correlation, model v last-5 v season: 1 week 0.391 / 0.315 / 0.315 (12 start weeks, 4,547 player-games); 4 weeks 0.537 / 0.437 / 0.441 (9, 3,432); 8 weeks 0.585 / 0.459 / 0.463 (5, 1,920). Bias (actual − predicted) +0.08, +0.04, −0.32. Slopes at 8 weeks: GKP 1.63, DEF 0.90, MID 0.74, FWD 0.99: midfielders get over-spread and keepers under-spread as the horizon grows. | `fpl backtest --horizon 8`; 8 weeks has only GW4–8 start weeks. |
+| F47 | Plan-level replay, GW4–15, transfers and hits only, no auto-subs or vice, every solve exact. Model manager 769 net points, last-5 form manager 486: +23.6 ± 4.4 a week (seed 12); seed 1: 716 net, +19.2 ± 4.7. Joshua scored 650 with chips and auto-subs (information only: not comparable). Replay prices are the week's deadline price (a reviewer found the first run used the week before's; fixing it moved the margin from +19.0 to +23.6). The model manager uses the D42 crowd signal on the whole pre-deadline window, so it is an upper bound for a plan run at the deadline (F44). | `fpl replay --manager both`, 12 weeks, one run per seed. |
+| F48 | Bench and vice-captain (GW16 best plan, simulated, a player "did not play" when his points are 0): auto-subs add 4.33 points a week, the vice-captain adds 0.65, and the planner values the whole bench at 0.78 (`BENCH_WEIGHT` 0.05 × 15.6 bench points). Starters score 0 in about 9% of simulations, about one non-playing starter a week, and the bench averages 4.0 points. | `fpl diagnose bench`. |
+| F49 | Second-half chips, GW16–23 plan with windows opened to GW38: no chips 322.8; Bench Boost GW20 332.2, GW21 330.9, GW22 330.6, GW23 329.6 (the bench adds about 15 points); Free Hit week scores 330.0–332.2 against 330.6 with none. Weeks inside the horizon sit within 2.6 of each other, and the plan can't see later weeks or double gameweeks, so timing inside it isn't a real signal. Triple Captain adds 5.0–5.8 points a week (the captain's expected points). | `fpl diagnose chips` (88 s). |
+| F50 | Price moves (GW1–15, 5,993 player-weeks): the crowd flow before the deadline predicts the price change in both directions. Heavy selling (flow ≤ −0.05): −0.23 tenths before the deadline, −0.27 after, 27% moved after. Heavy buying (≥ +0.05): +0.14, +0.16, 15% moved. Little flow: −0.06, −0.05, 8% moved. A rise is worth 0.1 of budget kept for the rest of the season. | `fpl diagnose prices`. |
+| F51 | Planner constants are inside noise. Net points against the defaults (mean ± se a week, seed 12 / seed 1): `week_decay` 0.8 +0.00 ± 0.00 / +3.00 ± 2.20, 1.0 +0.08 ± 0.19 / +0.00 ± 0.00; `transfer_friction` 0 +0.00 ± 0.00 / +0.75 ± 3.13, 1.0 −1.50 ± 1.16 / −3.33 ± 3.10; `bench_weight` 0.15 +0.08 ± 0.19 / −0.50 ± 1.82, 0.3 −0.58 ± 0.79 / +1.58 ± 3.28; horizon 4 −1.25 ± 1.98 / −0.67 ± 2.12, 6 +0.08 ± 0.19 / +0.17 ± 2.43. Signs flip between seeds. A `week_decay` of 0 gave −0.50 ± 4.19, so the settings do reach the planner. | `fpl replay --set …`, two seeds. |
+| F52 | F41 does not occur at the real settings (0 of 40 random solves at decay 0.9, friction 0.5), because buying a free transfer costs 4 now and saves at most 4 later. It occurred in 28 of 40 solves at decay 1.0 (a tie). The GW16 best plan re-solved after the fix: objective 321.464, transfers, captain and hits identical, 0.3 s, optimal. | D56 test and re-solve. |
+
+| # | Result |
+|---|---|
+| D50 | **Built.** Sets the baseline in F46. |
+| D51 | **Built.** Baseline manager: last-5 points per game; no chips (Joshua, Q12). Sanity check only (F47). |
+| D53 | **Tested:** all four constants stay at their defaults, since none separates from noise (F51). Logged as tested. |
+| D56 | **Fixed:** `hits` is exactly max(0, moves − free transfers), with a binary per week. A pure fix at the default settings (F52). |
+| D52, D54, D55 | **Diagnosed, nothing adopted.** Choices for Joshua below. |
+
+Choices put to Joshua, from the numbers above:
+
+- **D52 (bench and vice):** (a) a simulated first-week value with auto-subs and the vice-captain (F48: about 5 points a week against 0.78); (b) raise `BENCH_WEIGHT` to a fitted value only (replay says 0.15 and 0.3 are noise, F51); (c) leave it. Recommended: (a), judged by the replay and by the fact that D34 is untouched.
+- **D54 (second-half chips):** (a) a Triple Captain and Bench Boost table in the report, no optimiser change; (b) plan them in the optimiser with a value for keeping a chip. Recommended: (a), because timing inside 8 weeks is a coin flip (F49) and the best use may be a double gameweek the horizon can't see.
+- **D55 (prices):** (a) a small price-rise term, off by default, tested on the replay; (b) a report line only. Recommended: (b): a rise is worth 0.1m and the flow predicts it weakly (F50).
+
+**Joshua's choices (15 Dec 2026):** D52: simulated first-week value with auto-subs and the vice-captain (to build next, judged by the replay with D34 unchanged by construction). D54: report table only for Triple Captain and Bench Boost, no optimiser change. D55: report line only, no planner term. Part 1 committed on branch `a7-part1`, not pushed, `main` untouched (D48).
+
+#### A7 D52 and D54 built (15 Dec 2026, branch `a7-part1`, not committed)
+
+| # | Result |
+|---|---|
+| D52 | **Built and adopted on the branch (`simulated_bench` 1; merge only after the GW16 run, D48).** Pass 1 solves as before. Pass 2 re-solves with the bench worth (auto-subs ÷ bench expected points, never below 0.05) and a vice-captain worth the chance the captain scores 0 (`Problem.bench_weight`, `Problem.vice_zero_chance`; the first week's ratios are assumed for later weeks). Replay GW4–15, net points against defaults, mean ± se a week: seed 12 −0.58 ± 0.79 (762 v 769), seed 1 +4.67 ± 3.03 (772 v 716). Bar (D52): no worse than −1 se on both seeds: passed. The effect is small and not separable from noise (replay F47); the change is judged right on the diagnosis (F48), not on a replay gain. Projections don't move, so D34 is unchanged. |
+| D54 | **Built.** `## Triple Captain timing` in the plan report lists each week of an unused window inside the plan with the captain's expected points (GW16 plan: GW20 5.3, GW21 5.8, GW22 5.4, GW23 5.2). No optimiser change. |
+
+#### A7 part 2 results (15 Dec 2026, branch `a7-part1`, `fpl compare`, 15 Dec cache, seeds 12 / 1)
+
+Each change is judged by D34 on GW4–12 and by the D49 holdout on GW13–15 (`fpl compare --weeks A-B`, new).
+
+| # | Finding | Evidence |
+|---|---|---|
+| F53 | Cards and other, GW4–15 pool (points a game): yellow −0.103 actual v −0.096 predicted; red cards −0.0165, own goals −0.0057, penalties saved +0.0022 and missed −0.0013 (net +0.0009) were not modelled. | `fpl.backtest` rows and history. |
+
+| Change | GW4–12 (corr change ± se; D34 gates) | GW13–15 holdout (corr; squared error) | Result |
+|---|---|---|---|
+| (a) `clean_on_pitch` 1: a clean sheet needs no goals while the player is on the pitch | −0.0006 ± 0.0008 / −0.0006 ± 0.0008; pass, bias pass | +0.0003 ± 0.0006; −0.0057 ± 0.0028 | **adopted** |
+| (b) `other_cards` 1: red cards and own goals cost points (rates per 90, shrunk like yellows; penalties left out, net +0.0009) | +0.0011 ± 0.0010 / +0.0029 ± 0.0010; pass, bias pass | +0.0006 ± 0.0012 / +0.0003 ± 0.0014; neutral | **adopted** |
+| (a) and (b) together | +0.0006 ± 0.0016 / +0.0023 ± 0.0016; pass | +0.0010 ± 0.0018 / +0.0007 ± 0.0021; pass | adopted |
+| (c) `goal_level` 1 | −0.0038 ± 0.0024 (seed 12) **fails**, −0.0006 ± 0.0015 | neutral | **rejected** (again, D35) |
+| (c) `goal_level` 0.5 | −0.0014 ± 0.0013 (seed 12) **fails**, −0.0004 ± 0.0014 | neutral | **rejected** |
+
+After (a) and (b), GW4–15 pool, points a game, predicted v actual: clean sheets 0.329 v 0.378 (−13%, from −19%; GKP 0.913 v 1.047, DEF 0.621 v 0.701); cards and other −0.113 v −0.124 (−9%, from −23%); correlation 0.392 (was 0.391). **D57's bar (clean sheets within 10%) is not met** (−13%). On the GW13–15 holdout alone it is (DEF 0.646 v 0.682, GKP 0.932 v 0.952). The rest of the gap is the goal level (F38): `goal_level` 1 closes it (GKP 0.96) but fails D34's correlation gate on seed 12, as in D35 (4). Left to Joshua: keep the gap, or accept `goal_level` 0.5 despite the marginal fail.
+
+Defaults on the branch: `clean_on_pitch` 1 (**revised 15 Dec 2026 to 0**, see A7 part 3 results), `other_cards` 1. Merge only after the GW16 run (D48).
+
+**Joshua (15 Dec 2026):** keep the goal-level gap; `goal_level` is not adopted (D57 c closed, retest with the others after GW19).
+
+#### A7 part 4 built (15 Dec 2026, branch `a7-part1`, D59; no model change)
+
+| Item | Result |
+|---|---|
+| Optimiser test | `test_the_solver_finds_the_best_squad_on_a_tiny_league`: a 13-player league with the squad rules shrunk to 6 players and an XI of 5, solved against full enumeration on three seeds. The solver's objective matches the brute-force best to 0.1%. The test fails when the expected value is wrong (checked with a different bench weight: 37.06 v 39.10). |
+| Test split | `tests/test_core.py` (991 lines, 54 tests) split into `test_simulate`, `test_players`, `test_optimiser`, `test_state`, `test_teams`, `test_backtest`, `test_field`, `test_inputs`, with shared toy data in `tests/helpers.py`. 87 tests collected before and after the split. 90 pass with the three new ones. |
+| Snapshots | `fpl snapshot [--day]` saves the day's `bootstrap-static` (no team id, no config read) and says "already saved" if it exists, so injury flags, prices and penalty takers accumulate for later backtests (F45). Nothing is scheduled: running it daily is Joshua's call. |
+| Results file | `docs/backtest-results.md` regenerated to GW4–15 (15 Dec cache). Its settings table now reads every projection setting from the dataclass (`settings_table`), so adoptions such as `yellow_bans`, `penalty_moves`, `clean_on_pitch` and `other_cards` can't be left out (review R14). |
+
+#### A7 part 3 coverage check (15 Dec 2026, D58; no code, nothing added to the repo)
+
+Joshua chose "verify coverage first". Each season's `gws/merged_gws.csv` from vaastav/Fantasy-Premier-League was downloaded to the scratchpad only and read with an isolated interpreter. Share of rows with minutes > 0 that hold a value / a non-zero value:
+
+| Column | First season with it | Notes |
+|---|---|---|
+| `minutes`, `bps`, `was_home`, `value`, cards, `own_goals` | 2016-17 | complete in every season |
+| `starts` | 2022-23 | 47% non-zero in 2022-23, 72–73% after (a definition change) |
+| `expected_goals`, `expected_assists`, `expected_goals_conceded` | 2022-23 | complete from then on |
+| `defensive_contribution` | 2025-26 | 85% filled; absent before |
+| `xP` | 2020-21 | scraped after the week and leaks the answer: never use |
+
+Weeks of use for tuning the current model (xG, xA, starts): 2022-23 (37 GWs), 2023-24, 2024-25, 2025-26 (38 each) are about 150 weeks against our 12, but defensive contribution (D44, D35) exists only for 2025-26 and the first 10 weeks of 2026-27 in the archive, and the archive's 2026-27 folder stops at GW10 while ours reaches GW15 (it is updated three times a season). Pre-2022 seasons have only points, minutes, BPS and cards. Licence: MIT for the code; the file states the data belongs to the FPL site and Understat, so the archive can be read privately but must not be committed or redistributed (a git-ignored `data/archive/` is the only safe home).
+
+Consequences for D58: use 2022-23 to 2025-26 only; the defcon and clean-sheet-on-pitch effects can't be re-tested before 2025-26; player ids change each season, so a season-to-season link needs name matching; D2 must be revised to allow a read-only, git-ignored archive.
+
+#### A7 part 3 built and first results (15 Dec 2026, branch `a7-part1`; D61–D64)
+
+Built: `fpl archive` (download to git-ignored `data/archive/`), `fpl/archive.py` (`load_season`, `reconcile`, `usable`, `played_weeks`), `fpl backtest --season S`, `fpl compare --seasons A,B` (pooled, one se over all checked weeks). Tests: 19 in `tests/test_archive.py`. Joshua approved D2's revision and the plan (15 Dec 2026).
+
+| # | Finding | Evidence |
+|---|---|---|
+| F54 | **The archive names keepers `GK`, not `GKP`.** The first converter dropped every keeper (3,413 rows in 2023-24), which showed as 1–9 scoreline mismatches a season. Fixed; the toy test data now uses `GK`. | `fpl.archive.reconcile` |
+| F55 | **Points reconcile exactly:** 0 of 26,505 / 29,725 / 27,283 / 29,757 rows (2022-23 to 2025-26) differ from `total_points`. Scorelines: 0 mismatches except 3 of 380 in 2025-26 (rows show more goals than the score; accepted, tolerance 1%). | `reconcile` |
+| F56 | **2022-23 is unusable (D63):** `starts` is 0 for everyone in GW1–15 (it works from GW16), so the model reads nobody as starting; bias +0.56, appearance points 0.25 under. Excluded from pooled results; GW7 was cancelled (no fixtures). | `usable` |
+| F57 | **On three past seasons the model is calibrated and beats last-5.** Pool correlation 0.42 / 0.43 / 0.40 against last-5 0.33 / 0.34 / 0.29; bias (actual − predicted) +0.06 / +0.14 / +0.21 for GKP, −0.09 to +0.19 for others; slopes 0.91–1.16. Clean sheets predicted v actual per game, everyone: 0.30 v 0.29, 0.31 v 0.31, 0.34 v 0.34. So the 2026-27 clean-sheet gap (F37) is largely this season's, not a standing flaw. | `fpl backtest --season S` |
+
+Retests, 105 checked weeks (2023-24 to 2025-26), change = changed minus today's, corr ± se, seeds 12 / 1:
+
+| Setting | Pooled corr change | Pooled MSE change | Result under D64 |
+|---|---|---|---|
+| `goal_level` 1 | +0.0002 ± 0.0003 / −0.0003 ± 0.0003 | −0.0024 ± 0.0026 / +0.0010 ± 0.0022 | no gain: stays rejected |
+| `goal_level` 0.5 | +0.0000 ± 0.0002 / −0.0002 ± 0.0002 | neutral | no gain: stays rejected |
+| `ppg_weight` 0.5 | +0.0009 ± 0.0027 / +0.0008 ± 0.0027 | +0.004 ± 0.022 | noise: stays rejected |
+| `defcon_pressure` 0.2 (35 weeks, 2025-26) | −0.0008 ± 0.0004 / −0.0010 ± 0.0004 | +0.0054 ± 0.0029 | worse: stays rejected |
+| `defcon_own` −0.17 (35 weeks) | −0.0008 ± 0.0005 / −0.0009 ± 0.0005 | +0.0055 ± 0.0037 | worse: stays rejected |
+| **`other_cards` off** (check of D57 b) | −0.0003 ± 0.0003 / −0.0003 ± 0.0002 | ≈ 0 | neutral: adoption stands |
+| **`clean_on_pitch` off** (check of D57 a) | **+0.0010 ± 0.0002 / +0.0010 ± 0.0002** | **−0.0026 ± 0.0014 / −0.0027 ± 0.0014** | **the fix is worse on past seasons (5 se)** |
+| both D57 fixes off | +0.0007 ± 0.0003 / +0.0008 ± 0.0003 | −0.0036 ± 0.0022 | same, driven by `clean_on_pitch` |
+
+`clean_on_pitch` was adopted on GW4–12 and GW13–15 (neutral to +0.0003). On 105 past weeks it costs 0.001 correlation, a small but clear loss: the 2026-27 under-prediction it was meant to fix is not a feature of past seasons. Decision for Joshua below (A7 part 3, adoption of D57 a).
+
+**Joshua (15 Dec 2026):** switch `clean_on_pitch` off. D57 (a) is revised: the setting and its tests stay, the default is 0, and it is retested on 2026-27 weeks after GW19. `other_cards` stays on.

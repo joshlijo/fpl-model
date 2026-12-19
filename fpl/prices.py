@@ -33,7 +33,7 @@ def price_watch(players: list) -> list:
         moves.append(
             PriceMove(
                 player=p,
-                direction=RISE if projected > 0 else FALL,
+                direction=RISE if (likelihood if abs(likelihood) >= LIKELY else projected) > 0 else FALL,
                 percent_now=float(p.raw.get("price_change_percent") or 0),
                 projected_tonight=projected,
                 net_transfers_this_week=p.raw["transfers_in_event"] - p.raw["transfers_out_event"],

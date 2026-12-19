@@ -11,7 +11,7 @@ START_PRIOR = 0.5  # pseudo-games pulling the start chance towards the position'
 PRICE_BAND = 1.0  # prior uses players within £1.0m of this price
 STARTER_MINUTES = 60
 MIN_TEAM_XG = 0.01  # below this, no team xG stands behind a player's minutes and his shares are meaningless
-RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows")
+RATE_KEYS = ("goal_share", "assist_share", "defcon", "saves", "bps_base", "yellows", "reds", "own_goals")
 # BPS awarded per event, used to strip events out of a player's base BPS rate.
 BPS_GOAL = {1: 12, 2: 12, 3: 18, 4: 24}
 BPS_ASSIST = 9
@@ -27,6 +27,7 @@ class Minutes:
     start_minutes: float
     p_cameo: float
     cameo_minutes: float
+    sixty_minutes: float = None  # spec A8 D67: mean minutes of his 60+ starts; None = use start_minutes
 
     @property
     def expected(self) -> float:
@@ -42,7 +43,7 @@ class Profile:
 
 
 def _team_of_row(ctx: Context, row: dict) -> int:
-    fixture = next(f for f in ctx.fixtures if f.id == row["fixture"])
+    fixture = ctx.fixture(row["fixture"])
     return fixture.home if row["was_home"] else fixture.away
 
 
@@ -72,6 +73,8 @@ def raw_rates(ctx: Context, player: Player, half_life: float, team_xg: dict) -> 
         sums["saves"] += w * row["saves"]
         sums["bps_base"] += w * (row["bps"] - events_bps)
         sums["yellows"] += w * row["yellow_cards"]
+        sums["reds"] += w * row.get("red_cards", 0)
+        sums["own_goals"] += w * row.get("own_goals", 0)
         nineties += w * frac
     return sums, nineties
 
@@ -85,6 +88,8 @@ def _per_ninety(sums: dict, nineties: float) -> dict:
         "saves": sums["saves"] / max(nineties, 1e-6),
         "bps_base": sums["bps_base"] / max(nineties, 1e-6),
         "yellows": sums["yellows"] / max(nineties, 1e-6),
+        "reds": sums["reds"] / max(nineties, 1e-6),
+        "own_goals": sums["own_goals"] / max(nineties, 1e-6),
     }
 
 
@@ -126,14 +131,16 @@ def minutes_model(
     pulled towards the position's start rate by `start_prior` pseudo-games. A player with no
     starts of his own gets the position's 60+ chance and start minutes (spec D26)."""
     w_all = w_start = w_sixty = w_bench = w_cameo = 0.0
-    start_mins = cameo_mins = 0.0
+    start_mins = cameo_mins = sixty_mins = 0.0
     for row in player.history:
         w = recency_weight(row["round"], ctx.as_of_gw, half_life)
         w_all += w
         if row["starts"]:
             w_start += w
             start_mins += w * row["minutes"]
-            w_sixty += w * (row["minutes"] >= STARTER_MINUTES)
+            if row["minutes"] >= STARTER_MINUTES:
+                w_sixty += w
+                sixty_mins += w * row["minutes"]
         else:
             w_bench += w
             if row["minutes"] > 0:
@@ -142,12 +149,14 @@ def minutes_model(
     if w_all == 0:
         return Minutes(0.0, 0.0, 0.0, 0.0, 0.0)
     base = start_base or StartBase(0.0, 0.0, 0.0)
+    start_minutes = start_mins / w_start if w_start else base.minutes
     return Minutes(
         p_start=(w_start + start_prior * base.rate) / (w_all + start_prior),
         p_sixty_if_start=w_sixty / w_start if w_start else base.p_sixty,
-        start_minutes=start_mins / w_start if w_start else base.minutes,
+        start_minutes=start_minutes,
         p_cameo=w_cameo / w_bench if w_bench else 0.0,
         cameo_minutes=cameo_mins / w_cameo if w_cameo else 0.0,
+        sixty_minutes=sixty_mins / w_sixty if w_sixty else start_minutes,
     )
 
 
@@ -169,15 +178,7 @@ def build_profiles(
     profiles = {}
     for pid, player in ctx.players.items():
         sums, nineties = raw[pid]
-        peers = [
-            q
-            for q in ctx.players.values()
-            if q.position == player.position
-            and abs(q.price - player.price) <= PRICE_BAND
-            and raw[q.id][1] > 1
-            and raw[q.id][0]["team_xg"] >= MIN_TEAM_XG
-        ]
-        prior = _prior(peers, raw)
+        prior = _prior(prior_peers(ctx, player, raw), raw)
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
         if sums["team_xg"] < MIN_TEAM_XG:
             # his minutes are all in matches with no team xG (a result not yet in the data):
@@ -193,6 +194,21 @@ def build_profiles(
         )
         profiles[pid] = Profile(player, rates, minutes, nineties)
     return profiles
+
+
+def prior_peers(ctx: Context, player: Player, raw: dict) -> list:
+    """Players whose rates make up this player's prior: same position, within PRICE_BAND of his price,
+    some minutes, never himself. If that band is empty the whole position stands in (spec A8 D68, S2-4)."""
+    same_position = [
+        q
+        for q in ctx.players.values()
+        if q.id != player.id
+        and q.position == player.position
+        and raw[q.id][1] > 1
+        and raw[q.id][0]["team_xg"] >= MIN_TEAM_XG
+    ]
+    in_band = [q for q in same_position if abs(q.price - player.price) <= PRICE_BAND]
+    return in_band or same_position
 
 
 def _prior(peers: list, raw: dict) -> dict:
@@ -223,6 +239,8 @@ def live_crowd(bootstrap: dict) -> dict:
     Only players with no injury flag or news: for flagged players the selling mostly repeats news
     the flags already carry (Joshua, 2 Dec 2026)."""
     total = bootstrap.get("total_players") or 0
+    if not total:  # spec A8 D68 (S2-7): without the manager count owners are unknown, so there is no signal
+        return {}
     out = {}
     for e in bootstrap["elements"]:
         if e.get("status") != "a" or e.get("news"):
@@ -231,6 +249,16 @@ def live_crowd(bootstrap: dict) -> dict:
         selected = float(e["selected_by_percent"]) / 100 * total
         out[e["id"]] = crowd_flow(balance, selected)
     return out
+
+
+def use_sixty_mean(profiles: dict, on: float) -> dict:
+    """Spec A8 D67: `on` 0 puts every profile back on the old rule (a 60+ start lasts his all-starts mean),
+    so `fpl compare --set sixty_mean=0` can test the change. Returns new profiles; the input is unchanged."""
+    from dataclasses import replace
+
+    if on:
+        return profiles
+    return {pid: replace(p, minutes=replace(p.minutes, sixty_minutes=None)) for pid, p in profiles.items()}
 
 
 def with_crowd(profiles: dict, flow: dict, weight: float) -> dict:

@@ -42,7 +42,8 @@ def _minutes(profile: Profile, available: float, rng, sims: int) -> np.ndarray:
     starts = is_available & (rng.random(sims) < m.p_start)
     sixty = starts & (rng.random(sims) < m.p_sixty_if_start)
     cameo = is_available & ~starts & (rng.random(sims) < m.p_cameo)
-    full = np.clip(m.start_minutes, LONG_PLAY_MINUTES, FULL_GAME)
+    # Spec A8 D67 (S2-3): a 60+ start lasts as long as his 60+ starts did; short starts are drawn apart below
+    full = np.clip(m.start_minutes if m.sixty_minutes is None else m.sixty_minutes, LONG_PLAY_MINUTES, FULL_GAME)
     mins = np.where(sixty, full, 0.0)
     mins = np.where(starts & ~sixty, PARTIAL_START_MINUTES, mins)
     return np.where(cameo, min(m.cameo_minutes, LONG_PLAY_MINUTES - 1), mins)
@@ -90,6 +91,8 @@ class League:
     other_share: float = None  # spec D35 candidate 4: None = today's goal share-out
     defcon_pressure: float = 0.0  # spec D44: exponent on the opponent's expected goals / average
     defcon_own: float = 0.0  # spec D44: exponent on the team's own expected goals / average
+    clean_on_pitch: float = 0.0  # spec D57 (a): 1 = a clean sheet needs no goals while the player is on
+    other_cards: float = 0.0  # spec D57 (b): 1 = red cards and own goals cost points
 
 
 def assist_position_factor(ctx: Context) -> dict:
@@ -136,7 +139,8 @@ def simulate_side(
     assist_events = rng.binomial(goals_for, assist_rate)
     assists = _allocate(assist_shares(), assist_events, rng)
     conceded_on_pitch = rng.binomial(goals_against[None, :].repeat(n, 0), np.clip(frac, 0, 1))
-    clean = (mins >= LONG_PLAY_MINUTES) & (goals_against[None, :] == 0)
+    conceded_now = conceded_on_pitch if league.clean_on_pitch else goals_against[None, :]
+    clean = (mins >= LONG_PLAY_MINUTES) & (conceded_now == 0)
     rate = lambda key: np.array([p.rates[key] for p in profiles]).reshape(n, 1)
     saves = rng.poisson(rate("saves") * frac * lam_against / avg_goals) * (pos == 1)
     # Spec D44: more defensive actions under pressure and with less of the ball.
@@ -147,6 +151,11 @@ def simulate_side(
     defcon_count = draw_counts(defcon_mean, league.defcon_shape, rng)
     defcon_hit = defcon_count >= np.vectorize(DEFCON_THRESHOLD.get)(pos)
     yellow = rng.random((n, sims)) < rate("yellows") * frac
+    cards = yellow * float(scoring.yellow)  # spec A8 D76 (S2-8): the game's value, not a fixed -1
+    if league.other_cards:  # drawn last, so the other draws match today's when this is off
+        red = rng.random((n, sims)) < rate("reds") * frac
+        own = rng.poisson(rate("own_goals") * frac)
+        cards = cards + red * scoring.red + own * scoring.own_goal
 
     by_pos = lambda table: np.vectorize(table.get)(pos)
     parts = {
@@ -159,7 +168,7 @@ def simulate_side(
         "conceded_saves": (conceded_on_pitch // GOALS_PER_CONCEDED_POINT) * by_pos(scoring.conceded)
         + (saves // SAVES_PER_POINT) * scoring.save,
         "defcon": defcon_hit * by_pos(scoring.defcon),
-        "cards_other": -yellow.astype(float),
+        "cards_other": cards,
     }
     points = sum(parts[key] for key in SOURCES)
     bps = rate("bps_base") * frac + goals * by_pos(BPS_GOAL) + assists * BPS_ASSIST
@@ -178,8 +187,9 @@ def own_goal_share(ctx: Context) -> float:
 
 
 def league_assist_rate(ctx: Context) -> float:
-    """FPL assists per goal so far this season (FPL is generous with assists)."""
-    goals = sum(r["goals_scored"] for p in ctx.players.values() for r in p.history)
+    """FPL assists per team goal so far this season (FPL is generous with assists). Own goals
+    count as team goals but never earn an assist, so they stay in the denominator (A8 S2-8)."""
+    goals = sum(r["goals_scored"] + r.get("own_goals", 0) for p in ctx.players.values() for r in p.history)
     assists = sum(r["assists"] for p in ctx.players.values() for r in p.history)
     return min(assists / goals, 1.0) if goals else DEFAULT_ASSISTS_PER_GOAL
 
@@ -202,6 +212,7 @@ def simulate_gameweek(
     bps_noise=BPS_NOISE, sources=None, assist_strength=1.0, goals_shape=None,
     defcon_shape=None, defcon_scale=1.0, other_share=None, other_share_measured=False,
     defcon_pressure=0.0, defcon_own=0.0, odds=None, odds_weight=0.0,
+    clean_on_pitch=0.0, other_cards=0.0,
 ):
     """player id -> points samples for this gameweek (players without a game get zeros).
     If `sources` is a dict, it is filled with player id -> mean points by source."""
@@ -212,7 +223,7 @@ def simulate_gameweek(
     league = League(
         float(np.exp(ratings.mu + ratings.home / 2)), league_assist_rate(ctx), factor,
         defcon_shape, defcon_scale, own_goal_share(ctx) if other_share_measured else other_share,
-        defcon_pressure, defcon_own,
+        defcon_pressure, defcon_own, clean_on_pitch, other_cards,
     )
     samples = {}
     for fixture in ctx.fixtures_in(gw):

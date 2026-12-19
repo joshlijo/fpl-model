@@ -4,6 +4,7 @@ For each finished gameweek from FIRST_GW, rebuild the model from data before it,
 and compare with actual points against two baselines. Tuning varies one setting at a time
 and keeps a change only if it wins walk-forward checks by more than the week-to-week noise.
 """
+import dataclasses
 from dataclasses import dataclass, field, replace
 from statistics import mean, stdev
 
@@ -293,15 +294,19 @@ def walk_forward(name: str, scores: dict, default: float, check_weeks: list) -> 
     beats one standard error and mean error gets no worse by more than one standard error.
     """
     picks, gains, mae_changes = {}, [], []
-    for c in check_weeks:
-        def earlier(value):
-            return mean(m.corr for gw, m in scores[value].items() if gw < c)
 
-        pick = max(scores, key=earlier)
+    def mean_corr(metrics) -> float:  # a week with no correlation (NaN) is left out, not allowed to win
+        found = [m.corr for m in metrics if m.corr == m.corr]
+        return mean(found) if found else float("-inf")
+
+    for c in check_weeks:
+        pick = max(scores, key=lambda v: mean_corr(m for gw, m in scores[v].items() if gw < c))
         picks[c] = pick
-        gains.append(scores[pick][c].corr - scores[default][c].corr)
-        mae_changes.append(scores[pick][c].mae - scores[default][c].mae)
-    best = max(scores, key=lambda v: mean(m.corr for m in scores[v].values()))
+        gain = scores[pick][c].corr - scores[default][c].corr
+        if gain == gain:  # no gain to count when either week has no correlation
+            gains.append(gain)
+            mae_changes.append(scores[pick][c].mae - scores[default][c].mae)
+    best = max(scores, key=lambda v: mean_corr(scores[v].values()))
     gain_ok = mean(gains) > _se(gains)
     mae_ok = mean(mae_changes) <= _se(mae_changes)
     return Verdict(name, default, picks, gains, mae_changes, best, gain_ok and mae_ok and best != default)
@@ -343,13 +348,13 @@ def _bar_measures(rows: list, team_rows: list) -> dict:
     p = pool(rows)
     m = metrics(p, "model")
     played = [r for r in p if r.played]
+    slopes = team_slopes(team_rows) if team_rows else {}  # spec A8 D76 (S4-10): once, not four times
     return {
         "corr": m.corr,
         "mae": m.mae,
         "slope": {name: slope([r for r in p if r.position == pos]) for pos, name in POSITIONS.items()},
-        "team_slope": team_slopes(team_rows)["xg"] if team_rows else float("nan"),
-        "team_parts": {k: team_slopes(team_rows)[k] for k in ("attack", "defence", "home")}
-        if team_rows else {},
+        "team_slope": slopes["xg"] if team_rows else float("nan"),
+        "team_parts": {k: slopes[k] for k in ("attack", "defence", "home")} if team_rows else {},
         "assists": {name: _assist_ratio(p, pos) for pos, name in POSITIONS.items() if pos > 1},
         # Spec D35: keeper and defender levels by source, and team goals at 0.
         "played_slope": {name: slope([r for r in played if r.position == pos])
@@ -381,12 +386,13 @@ def bias_gate(before: dict, after: dict) -> bool:
     return all(abs(after[k][0]) - abs(before[k][0]) <= before[k][1] for k in before if k in after)
 
 
-def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1)) -> dict:
+def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=(12, 1),
+                     check_weeks: int = CHECK_WEEKS) -> dict:
     """Changed settings against `base`, on each seed: the A5 bar measures (spec D30, D31).
 
     corr_change / mae_change: per seed, mean and standard error over the last CHECK_WEEKS weeks
     of (changed − base). Other measures are for the changed settings, averaged over seeds."""
-    checks = gws[-CHECK_WEEKS:]
+    checks = gws[-check_weeks:]
     per_seed = []
     for seed in seeds:
         before = run(raw, gws, replace(base, seed=seed))
@@ -397,6 +403,7 @@ def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=
         mae_d = [wa[c].mae - wb[c].mae for c in checks]
         mse_d = [wa[c].mse - wb[c].mse for c in checks]
         measures = _bar_measures(after, run_teams(raw, gws, changed_settings))
+        measures["corr_diffs"], measures["mse_diffs"] = corr_d, mse_d  # spec D64: pooled across seasons
         measures["corr_change"] = (mean(corr_d), _se(corr_d))
         measures["mae_change"] = (mean(mae_d), _se(mae_d))
         measures["mse_change"] = (mean(mse_d), _se(mse_d))
@@ -407,6 +414,18 @@ def compare_settings(raw: dict, gws: list, base: Settings, changes: dict, seeds=
     out = dict(per_seed[0])
     out["seeds"] = per_seed
     return out
+
+
+def pool_changes(outs: list) -> list:
+    """Per seed, every checked week of every season together (spec D64): mean ± se of the change in
+    correlation and squared error, and how many weeks that is."""
+    pooled = []
+    for i in range(len(outs[0]["seeds"])):
+        corr = [d for out in outs for d in out["seeds"][i]["corr_diffs"]]
+        mse = [d for out in outs for d in out["seeds"][i]["mse_diffs"]]
+        pooled.append({"corr_change": (mean(corr), _se(corr)), "mse_change": (mean(mse), _se(mse)),
+                       "weeks": len(corr)})
+    return pooled
 
 
 def format_comparison(changes: dict, out: dict) -> str:
@@ -615,6 +634,13 @@ def _team_section(team_rows: list) -> list:
     return lines
 
 
+def settings_table(settings: Settings) -> list:
+    """Every projection setting and its value, read from the dataclass so adoptions can't be missed.
+    `simulated_bench` is a planner choice (spec D52) and doesn't touch projections."""
+    names = [f.name for f in dataclasses.fields(settings) if f.name != "simulated_bench"]
+    return ["| Setting | Value |", "|---|---|", *[f"| `{n}` | {getattr(settings, n)} |" for n in names]]
+
+
 def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: list = None,
            team_rows: list = None) -> str:
     gws = sorted({r.gw for r in rows})
@@ -683,15 +709,7 @@ def render(rows: list, settings: Settings, stamp: str, data_day: str, verdicts: 
         *(_team_section(team_rows) + [""] if team_rows else []),
         "## Settings used",
         "",
-        "| Setting | Value |",
-        "|---|---|",
-        *[
-            f"| `{name}` | {getattr(settings, name)} |"
-            for name in (
-                *GRID, "start_prior", "goals_shape", "defcon_shape", "other_share_measured",
-                "saves_prior", "crowd_weight", "sims", "seed",
-            )
-        ],
+        *settings_table(settings),
     ]
     if verdicts:
         out += ["", *_tuning_section(verdicts)]

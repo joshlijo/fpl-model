@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from .data import Context
-from .optimise import Plan, Problem, bench_boost_timing, solve_best_free_hit
+from .optimise import BENCH_WEIGHT, Plan, Problem, bench_boost_timing, solve_best_free_hit
 from .projection import Projection
 from .state import TeamState
 
@@ -49,6 +49,25 @@ def build_problem(ctx: Context, proj: Projection, state: TeamState, include=(), 
     return Problem(players=players, ev=ev, cost=cost, gws=proj.gws, budget=state.budget, **extra)
 
 
+def buy_back_shortfalls(plan: Plan, state: TeamState, prices: dict) -> dict:
+    """Players the plan sells and buys back, with how much dearer he is now than his selling price
+    (spec A8 D74, S3-7). The solver gives each player one cost, so a re-bought player is priced at
+    his selling price instead of today's; this lists the understatement. Only positive gaps."""
+    held = set(state.squad)
+    gone, out = set(), {}
+    for gw in sorted(plan.squads):
+        squad = set(plan.squads[gw])
+        for pid in held - squad:
+            gone.add(pid)
+        for pid in gone & squad:
+            gap = round(prices[pid] - state.selling.get(pid, prices[pid]), 1)
+            if gap > 0:
+                out[pid] = gap
+        gone -= squad
+        held = squad
+    return out
+
+
 def _timed(scenarios: Scenarios, label: str, problem: Problem) -> Plan:
     start = time.time()
     plan, scores = solve_best_free_hit(problem)
@@ -60,14 +79,34 @@ def _timed(scenarios: Scenarios, label: str, problem: Problem) -> Plan:
 
 def risk_inputs(proj: Projection, eo: dict, risk: float) -> dict:
     """Optimiser inputs for the D24 risk setting: field ownership and first-week variances."""
-    if eo is None or not risk:
+    if not eo or not risk:  # spec A8 D72 (S3-10): an empty field (no picks fetched) is no field
         return {}
     gw = proj.gws[0]
     variance = {pid: s.sd**2 for (pid, w), s in proj.summaries.items() if w == gw}
     return {"risk": risk, "field_eo": eo, "variance": variance}
 
 
-def run_normal(ctx: Context, proj: Projection, state: TeamState, eo: dict = None, risk: float = 0.0) -> Scenarios:
+def simulated_bench_extra(ctx: Context, proj: Projection, plan: Plan) -> dict:
+    """Problem fields for spec D52 from the first week's simulated points: the bench's worth is
+    what auto-subs add divided by the bench's expected points (never below the old flat 5%), and
+    the vice-captain is worth the chance the captain scores 0. Later weeks are assumed to match."""
+    from .diagnose import bench_vice_value
+
+    gw = proj.gws[0]
+    starters = plan.starters[gw]
+    bench = [p for p in plan.scoring_squads[gw] if p not in starters]
+    out = bench_vice_value(
+        proj.samples, starters, bench, plan.captain[gw], {p: q.position for p, q in ctx.players.items()}
+    )
+    bench_points = sum(float(proj.samples[p].mean()) for p in bench if p in proj.samples)
+    ratio = out["autosub"] / bench_points if bench_points else BENCH_WEIGHT
+    return {"bench_weight": min(max(ratio, BENCH_WEIGHT), 1.0), "vice_zero_chance": out["captain_zero"]}
+
+
+def run_normal(
+    ctx: Context, proj: Projection, state: TeamState, eo: dict = None, risk: float = 0.0,
+    simulated_bench: bool = False,
+) -> Scenarios:
     """Best plan from the current squad, plus rolling this week and each chip played now, and
     with a field sample (spec D24) a lower-risk plan. `risk` applies to the best plan and the
     other alternatives (default 0: expected points only)."""
@@ -76,6 +115,11 @@ def run_normal(ctx: Context, proj: Projection, state: TeamState, eo: dict = None
     extra = risk_inputs(proj, eo, risk)
     sc = Scenarios(best=None)
     sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad, **extra))
+    bench_extra = {}
+    if simulated_bench:  # spec D52: a second pass with the bench and vice worth what the simulation says
+        bench_extra = simulated_bench_extra(ctx, proj, sc.best)
+        extra = {**extra, **bench_extra}
+        sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad, **extra))
     sc.alternatives["Roll this week"] = _timed(
         sc, "roll",
         build_problem(ctx, proj, state, start_squad=squad, no_moves=(gw,), no_chips=(gw,), **extra),
@@ -89,10 +133,10 @@ def run_normal(ctx: Context, proj: Projection, state: TeamState, eo: dict = None
     start = time.time()
     sc.bench_boost_scores = bench_boost_timing(build_problem(ctx, proj, state, start_squad=squad, **extra))
     sc.solve_seconds["bench boost timing"] = time.time() - start
-    if eo is not None and risk < LOWER_RISK:
+    if eo and risk < LOWER_RISK:  # spec A8 D72 (S3-2, S3-10): same bench and vice values as the best plan
         sc.alternatives["Lower-risk plan"] = _timed(
             sc, "lower risk",
-            build_problem(ctx, proj, state, start_squad=squad, **risk_inputs(proj, eo, LOWER_RISK)),
+            build_problem(ctx, proj, state, start_squad=squad, **risk_inputs(proj, eo, LOWER_RISK), **bench_extra),
         )
     return sc
 
@@ -105,9 +149,12 @@ def run_wildcard(ctx: Context, proj: Projection, state: TeamState, draft: list) 
         sc, "draft", build_problem(ctx, proj, state, include=draft, keep=tuple(draft), keep_min=15)
     )
     template_ids = tuple(p.id for p in ctx.players.values() if p.ownership > TEMPLATE_OWNERSHIP)
-    sc.template = _timed(
-        sc, "template", build_problem(ctx, proj, state, include=draft, force=template_ids)
-    )
+    try:
+        sc.template = _timed(
+            sc, "template", build_problem(ctx, proj, state, include=draft, force=template_ids)
+        )
+    except RuntimeError:  # spec A8 D76 (S3-6): the popular players may not fit one squad; skip the row
+        sc.template = None
     for changes in CHANGE_COUNTS:
         problem = build_problem(
             ctx, proj, state, include=draft, keep=tuple(draft), keep_min=15 - changes

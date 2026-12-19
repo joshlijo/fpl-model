@@ -53,3 +53,51 @@ def test_field_multipliers_undo_auto_subs_and_the_vice_captain_switch():
     assert multipliers(blank) == {1: 2, 3: 1}
     bb = {"picks": [pick(1, 2, c=True), pick(2, 1), pick(3, 0)], "automatic_subs": [], "active_chip": "bboost"}
     assert multipliers(bb) == {1: 2, 2: 1, 3: 1}
+
+
+def test_field_sampler_near_the_top_draws_every_page_in_a_narrow_band():
+    """A8 D73 (S3-9): a rank under about 3,500 has fewer pages in its band than PAGES; draw them all."""
+    from fpl.field import sample_pages
+
+    pages = sample_pages(1_000, 16)
+    assert pages == sorted(set(pages)) and 0 < len(pages) < 20
+
+
+def test_field_chip_counts_name_the_chips_managers_played():
+    """A8 D73 (S3-5): the count of Free Hit, Bench Boost and Triple Captain squads, missing managers skipped."""
+    from fpl.field import chip_counts
+
+    picks = [{"active_chip": c} for c in ("freehit", "freehit", "bboost", "3xc", "wildcard", None)]
+    assert chip_counts(picks + [None]) == {"freehit": 2, "bboost": 1, "3xc": 1}
+
+
+def _fake_picks(chip=None):
+    return {"picks": [], "active_chip": chip}
+
+
+def test_field_fetch_warns_above_five_percent_missing_and_reports_chips(monkeypatch):
+    """A8 D73 (S3-4, S3-5): count managers with no picks, warn above 5%, show the chip count."""
+    from fpl import field
+
+    monkeypatch.setattr(field, "sample_managers", lambda *a, **k: list(range(100)))
+    monkeypatch.setattr(
+        field, "manager_picks",
+        lambda m, gw, day="": None if m < 6 else _fake_picks("freehit" if m < 10 else None),
+    )
+    raw = {"entry_history": {"current": [{"event": 15, "overall_rank": 3_000_000}]}}
+    lines = []
+    field.fetch_field(raw, [15], log=lines.append)
+    text = "\n".join(lines)
+    assert "WARNING" in text and "6 of 100" in text
+    assert "Free Hit 4" in text
+
+
+def test_field_fetch_is_quiet_at_five_percent_missing(monkeypatch):
+    from fpl import field
+
+    monkeypatch.setattr(field, "sample_managers", lambda *a, **k: list(range(100)))
+    monkeypatch.setattr(field, "manager_picks", lambda m, gw, day="": None if m < 5 else _fake_picks())
+    raw = {"entry_history": {"current": [{"event": 15, "overall_rank": 3_000_000}]}}
+    lines = []
+    field.fetch_field(raw, [15], log=lines.append)
+    assert "WARNING" not in "\n".join(lines)

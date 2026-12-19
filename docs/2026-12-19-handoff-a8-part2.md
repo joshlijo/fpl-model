@@ -3,9 +3,9 @@
 Replaces `docs/2026-12-19-handoff-a8.md`, which still says D73 and D74 are next. That file stays as history.
 
 ## Bottom line
-- Every A8 decision from D66 to D77 is built and committed on a local branch: 12 commits, 170 tests pass, nothing pushed. `main` is still `2b94b97`.
+- Every A8 decision from D66 to D77 is built and committed on a local branch: 14 code and skill commits plus one docs commit, 171 tests pass, nothing pushed. `main` is still `2b94b97`.
 - D73 (field sample), D74 (buy-back flag) and the three owed D77 retests are done. The retests gave identical output before and after, so every D64 decision stands.
-- What is left is a merge decision (Joshua), S2-8 (phantom assists, undecided), and the retests that wait for GW19.
+- S2-8 (phantom assists), the scratch-worktree clean-up and the D79 skill check are done (19 Dec, later session). What is left is a merge decision (Joshua) and the retests that wait for GW19.
 
 ## Read first
 1. `~/.claude/CLAUDE.md` and `~/.claude/projects/-Users-joshlijo-code-fpl-model/memory/project-fpl-model-status.md`.
@@ -16,12 +16,12 @@ Replaces `docs/2026-12-19-handoff-a8.md`, which still says D73 and D74 are next.
 | Item | Value |
 |---|---|
 | Branch | `a8-d77-archive-lookahead`, from `a7-part1`; local only |
-| Head | `35c1e05` |
+| Head | the docs commit after `63dac60` (`git log -1`) |
 | PR / CI | none |
 | Deployed | no |
-| Uncommitted | A8 spec file, main-spec A8 row, three handoffs (A7, A8, this one); code is all committed |
-| Tests | 170 pass (`.venv/bin/python -m pytest -q`) |
-| Scratch | two git worktrees, `before` and `after`, in the session scratchpad; remove with `git worktree remove` |
+| Uncommitted | nothing once this update is committed |
+| Tests | 171 pass (`.venv/bin/python -m pytest -q`) |
+| Scratch | none; the `before` and `after` worktrees were removed |
 
 ## Done
 | Commit | What |
@@ -38,25 +38,22 @@ Replaces `docs/2026-12-19-handoff-a8.md`, which still says D73 and D74 are next.
 | `312b77f` | D66: `attack_ridge` 32 to 16; passed every bar |
 | `5594c7a` | D73: warning above 5% missing picks, chip counts in the field log, sampler `min(PAGES, band)`. GW15 field: Free Hit 31, Bench Boost 31, Triple Captain 9 of 1,000 (Q20: show only) |
 | `35c1e05` | D74: `buy_back_shortfalls` flags plans that sell and re-buy a player; solver unchanged |
+| `a0f7949` | S2-8: `league_assist_rate` counts own goals as team goals (0.93 to 0.89 on the 19 Dec cache); Joshua chose this over skipping own-goal events or leaving it |
+| `63dac60` | D79: fpl-gameweek skill step 2 prints the branch and refuses `a7-part1` |
 
-Also done, uncommitted: the D77 retests (`defcon_pressure`, `defcon_own`, `other_cards`) and the D66, D67, Q19, Q20 text are written into the A8 spec.
+Also done: the D77 retests (`defcon_pressure`, `defcon_own`, `other_cards`) and the D66, D67, Q19, Q20 text are written into the A8 spec.
 
 ## Next
-1. **S2-8 phantom assists** (Claude, needs Joshua's choice): put the options to him as multiple choice, then fix test-first.
-2. **Remove the scratch worktrees** (`git worktree remove --force <path>` for `before` and `after`).
-3. **D79:** add the branch check to step 2 of the fpl-gameweek skill (print the branch; refuse to plan from `a7-part1` unless told).
-4. **After GW19:** the retest list in the memory file (D36-D38, D41, D44, D45, NB shapes, `xg_blend`, `clean_on_pitch`, Rudoni/Villa, D60, last-season priors, clean-sheet gap).
+1. **Done:** S2-8 (`a0f7949`), scratch worktrees removed, D79 skill check (`63dac60`).
+2. **After GW19** (GW18 deadline 29 Dec, GW19 1 Jan 2027, so not yet runnable): the retest list in the memory file (D36-D38, D41, D44, D45, NB shapes, `xg_blend`, `clean_on_pitch`, Rudoni/Villa, D60, last-season priors, clean-sheet gap).
 
 ## Open items
 | Item | Who |
 |---|---|
 | GW16 actual points v the 59.4 plan | Joshua |
 | Merge decision for `a7-part1` and the A8 branch | Joshua |
-| Commit the spec files and handoffs via `/safe-ship` | Joshua |
 | Schedule `fpl snapshot` (by hand for now) | Joshua |
 | Free-transfer count for GW16 unverified (plan assumes 1; API does not expose it) | Joshua |
-| S2-8 phantom assists | Joshua chooses, Claude builds |
-| D79 branch check in the fpl-gameweek skill | Claude |
 | Retests after GW19, D60, last-season priors, clean-sheet gap | Claude |
 
 ## Already settled (do not re-ask)

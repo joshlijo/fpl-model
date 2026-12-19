@@ -49,6 +49,25 @@ def build_problem(ctx: Context, proj: Projection, state: TeamState, include=(), 
     return Problem(players=players, ev=ev, cost=cost, gws=proj.gws, budget=state.budget, **extra)
 
 
+def buy_back_shortfalls(plan: Plan, state: TeamState, prices: dict) -> dict:
+    """Players the plan sells and buys back, with how much dearer he is now than his selling price
+    (spec A8 D74, S3-7). The solver gives each player one cost, so a re-bought player is priced at
+    his selling price instead of today's; this lists the understatement. Only positive gaps."""
+    held = set(state.squad)
+    gone, out = set(), {}
+    for gw in sorted(plan.squads):
+        squad = set(plan.squads[gw])
+        for pid in held - squad:
+            gone.add(pid)
+        for pid in gone & squad:
+            gap = round(prices[pid] - state.selling.get(pid, prices[pid]), 1)
+            if gap > 0:
+                out[pid] = gap
+        gone -= squad
+        held = squad
+    return out
+
+
 def _timed(scenarios: Scenarios, label: str, problem: Problem) -> Plan:
     start = time.time()
     plan, scores = solve_best_free_hit(problem)

@@ -10,7 +10,7 @@ from pathlib import Path
 from . import archive, backtest, field
 from .api import DATA_DIR, cache_dir, fetch_all, fetch_json
 from .data import build_context
-from .planner import run_normal, run_wildcard
+from .planner import buy_back_shortfalls, run_normal, run_wildcard
 from .odds import load_odds
 from .players import live_crowd
 from .projection import Settings, project
@@ -113,6 +113,13 @@ def main() -> None:
         run_wildcard(ctx, proj, state, draft) if args.wildcard
         else run_normal(ctx, proj, state, eo, args.risk, bool(Settings.simulated_bench))
     )
+    prices = {pid: p.price for pid, p in ctx.players.items()}
+    for label, plan in {"best": scenarios.best, **scenarios.alternatives}.items():  # spec A8 D74
+        gaps = buy_back_shortfalls(plan, state, prices) if plan else {}
+        if gaps:
+            names = ", ".join(f"{ctx.players[pid].name} +£{gap:.1f}m" for pid, gap in gaps.items())
+            print(f"WARNING: the {label} plan sells and re-buys {names}; priced at the selling price, "
+                  f"so its budget is understated by £{sum(gaps.values()):.1f}m")
     with open(ROOT / "data" / f"gw{ctx.as_of_gw}-scenarios.pkl", "wb") as handle:
         pickle.dump((proj, scenarios, state), handle)
     stamp = datetime.now().strftime("%d %b %Y %H:%M IST")

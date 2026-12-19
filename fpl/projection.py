@@ -99,8 +99,9 @@ def project(
     )
     if use_flags and taker_changes and settings.penalty_moves:
         profiles = apply_taker_changes(ctx, profiles, taker_changes, settings.rate_half_life)
+    kickoffs = ctx.kickoffs() if use_flags else None
     avail = {
-        pid: availability(p, gws, ctx.bootstrap) if use_flags else {gw: 1.0 for gw in gws}
+        pid: availability(p, gws, ctx.bootstrap, kickoffs) if use_flags else {gw: 1.0 for gw in gws}
         for pid, p in ctx.players.items()
     }
     if use_flags and settings.yellow_bans:  # spec D43: live plans only (no history to backtest)

@@ -1,4 +1,5 @@
 """Turn raw API JSON into the plain structures the model uses."""
+from datetime import datetime
 from dataclasses import dataclass, field
 
 
@@ -28,6 +29,7 @@ class Fixture:
     finished: bool
     home_goals: object
     away_goals: object
+    kickoff: object = None  # datetime (UTC) or None; spec A8 D70, for comparing return dates with match days
 
 
 @dataclass
@@ -48,6 +50,16 @@ class Context:
         except KeyError:
             raise ValueError(f"history row for fixture {fixture_id}, which is not in the fixture list") from None
 
+    def kickoffs(self) -> dict:
+        """(team, gameweek) -> earliest kickoff, for fixtures that have a time (spec A8 D70, S1-6)."""
+        out = {}
+        for f in self.fixtures:
+            if f.kickoff is None or f.gw is None:
+                continue
+            for team in (f.home, f.away):
+                out[team, f.gw] = min(out.get((team, f.gw), f.kickoff), f.kickoff)
+        return out
+
     def fixtures_in(self, gw: int) -> list:
         return [f for f in self.fixtures if f.gw == gw]
 
@@ -55,6 +67,14 @@ class Context:
         return [
             f for f in self.fixtures if f.gw is not None and f.gw < gw and team in (f.home, f.away)
         ]
+
+
+def _kickoff(fixture: dict):
+    text = fixture.get("kickoff_time")
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+    except ValueError:
+        return None
 
 
 def next_gw(bootstrap: dict) -> int:
@@ -108,6 +128,7 @@ def build_context(raw: dict, as_of_gw: int = 0) -> Context:
             finished=bool(f["finished"] or f.get("finished_provisional")) and _before(f, as_of),
             home_goals=f["team_h_score"] if _before(f, as_of) else None,
             away_goals=f["team_a_score"] if _before(f, as_of) else None,
+            kickoff=_kickoff(f),
         )
         for f in raw["fixtures"]
     ]

@@ -61,6 +61,7 @@ If stage 1 runs late, D7's bonus ranking and D8's simulation drop to stage 2 (us
 | A3 | 27 Nov 2026 | Adds D21–D24. Revises D9, D15. D21–D24 revised and built 2 Dec 2026. | Stage 2 part 3: the "vs field" number wasn't believable (+20) because ownership and captaincy were guesses. | approved (27 Nov 2026) |
 | A6 | 1 Dec 2026 | Adds D33–D46, F18–F31, C1–C9, Q8–Q11. Revises D2 (part 3 only), D17 (MAE gate, for A6 only, via D34); revisits D7 (D39). D34 and D35 revised 1 Dec 2026 during part 1; D36–D38 results 2 Dec 2026; part 2 (D39–D44) results 2 Dec 2026; part 3 (D45) result 2 Dec 2026. | Joshua wants more features tested: team form, home/away, set pieces, rotation, the table, the crowd, odds. GKP and DEF are under-spread, and attack ratings are nearly flat. | approved (1 Dec 2026) |
 | A7 | 15 Dec 2026 | Adds D47–D64, F35–F53, C10–C13, Q12–Q16. Revises D2 (part 3, approved 15 Dec 2026, D61), D34 (holdout, via D49). | Joshua asked how to make the model better and for a code review. Prediction is at its ceiling (F35), so A7 goes to the decision layer first, then fixes, data and evaluation. Review: `docs/2026-12-15-code-review.md`. | approved (15 Dec 2026) |
+| A8 | 19 Dec 2026 | Adds D65–D79, F58–F66, C14–C20, Q17–Q21. Revises nothing. Spec: `docs/2026-12-19-a8-code-review-spec.md`. | Code review of `fpl/` in four sections: 40 findings, 13 important. | approved (19 Dec 2026); decisions provisional; no code yet |
 
 ### Conflicts and findings raised before the amendments
 

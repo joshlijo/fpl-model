@@ -76,7 +76,7 @@ def main() -> None:
     # use, the default or a `compare --set odds_weight=...`; football-data.co.uk, two cached CSVs.
     wants_odds = Settings.odds_weight or any(item.startswith("odds_weight=") for item in args.set)
     if wants_odds and not args.no_odds:
-        raw["odds"] = load_odds(raw, args.day, args.refresh, Settings.goals_shape)
+        raw["odds"] = load_odds(raw, args.day, args.refresh, effective_goals_shape(args))
     if args.command == "backtest":
         run_backtest(raw, args)
         return
@@ -141,12 +141,36 @@ def parse_weeks(text: str) -> list:
     return list(range(first, last + 1))
 
 
-def _changes(args) -> dict:
-    changes = {}
+def parse_setting(item: str) -> tuple:
+    """'goals_shape=15' -> ('goals_shape', 15.0); 'sims=500' -> ('sims', 500); 'x=none' -> ('x', None).
+    Spec A8 D75: each value is cast to its setting's type, and the seed is refused (it has its own flag)."""
+    from dataclasses import fields
+
+    if "=" not in item:
+        raise SystemExit(f"--set wants name=value (got {item!r})")
+    name, value = item.split("=", 1)
+    if name == "seed":
+        raise SystemExit("--set seed is not allowed here: compare takes --seeds, replay uses the default seed")
+    if name not in {f.name for f in fields(Settings)}:
+        raise SystemExit(f"--set: no setting called {name!r}")
+    try:
+        if value == "none":
+            return name, None
+        return name, int(value) if name == "sims" else float(value)
+    except ValueError:
+        raise SystemExit(f"--set {name}: {value!r} is not a number")
+
+
+def effective_goals_shape(args) -> float:
+    """The goals_shape the run will use, so odds are converted with it (spec A8 D75)."""
     for item in args.set:
-        name, value = item.split("=", 1)
-        changes[name] = None if value == "none" else float(value)
-    return changes
+        if item.startswith("goals_shape="):
+            return parse_setting(item)[1]
+    return Settings.goals_shape
+
+
+def _changes(args) -> dict:
+    return dict(parse_setting(item) for item in args.set)
 
 
 def season_raw(season: str) -> dict:
@@ -216,10 +240,9 @@ def run_replay(raw: dict, args) -> None:
             horizon = int(value)
         elif name in problem_fields:
             planner[name] = float(value)
-        elif name in ("seed", "sims"):
-            settings = replace(settings, **{name: int(value)})
         else:
-            settings = replace(settings, **{name: None if value == "none" else float(value)})
+            name, value = parse_setting(item)
+            settings = replace(settings, **{name: value})
     last = build_context(raw).as_of_gw - 1
     managers = ["model", "form"] if args.manager == "both" else [args.manager]
     results = {m: replay(raw, args.first, last, m, settings, horizon, planner, bool(settings.simulated_bench))
@@ -240,7 +263,7 @@ def run_replay(raw: dict, args) -> None:
         print(f"\nModel minus form: {diff:+.2f} ± {se:.2f} points a week over {last - args.first + 1} weeks")
     if args.set and "model" in results:  # paired against the same replay with default settings
         default = replay(raw, args.first, last, "model", Settings(sims=settings.sims, seed=settings.seed),
-                         args.horizon or HORIZON_WEEKS)
+                         args.horizon or HORIZON_WEEKS, None, bool(Settings.simulated_bench))
         diff, se = compare_replays(results["model"], default)
         print(f"\nWith {args.set} minus defaults: {diff:+.2f} ± {se:.2f} points a week, net {results['model'].net:.0f} v {default.net:.0f}")
 

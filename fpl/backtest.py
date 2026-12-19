@@ -294,15 +294,19 @@ def walk_forward(name: str, scores: dict, default: float, check_weeks: list) -> 
     beats one standard error and mean error gets no worse by more than one standard error.
     """
     picks, gains, mae_changes = {}, [], []
-    for c in check_weeks:
-        def earlier(value):
-            return mean(m.corr for gw, m in scores[value].items() if gw < c)
 
-        pick = max(scores, key=earlier)
+    def mean_corr(metrics) -> float:  # a week with no correlation (NaN) is left out, not allowed to win
+        found = [m.corr for m in metrics if m.corr == m.corr]
+        return mean(found) if found else float("-inf")
+
+    for c in check_weeks:
+        pick = max(scores, key=lambda v: mean_corr(m for gw, m in scores[v].items() if gw < c))
         picks[c] = pick
-        gains.append(scores[pick][c].corr - scores[default][c].corr)
-        mae_changes.append(scores[pick][c].mae - scores[default][c].mae)
-    best = max(scores, key=lambda v: mean(m.corr for m in scores[v].values()))
+        gain = scores[pick][c].corr - scores[default][c].corr
+        if gain == gain:  # no gain to count when either week has no correlation
+            gains.append(gain)
+            mae_changes.append(scores[pick][c].mae - scores[default][c].mae)
+    best = max(scores, key=lambda v: mean_corr(scores[v].values()))
     gain_ok = mean(gains) > _se(gains)
     mae_ok = mean(mae_changes) <= _se(mae_changes)
     return Verdict(name, default, picks, gains, mae_changes, best, gain_ok and mae_ok and best != default)

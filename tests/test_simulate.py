@@ -157,3 +157,20 @@ def test_defcon_rises_under_pressure_and_with_less_of_the_ball():
     assert hits(2.0, 1.4, 0.0, 0.0) == hits(1.4, 1.4, 0.0, 0.0)
     assert hits(2.0, 1.4, 0.2, 0.0) > hits(1.4, 1.4, 0.2, 0.0) + 0.05
     assert hits(1.4, 0.8, 0.0, -0.17) > hits(1.4, 2.0, 0.0, -0.17) + 0.05
+
+
+def test_assist_rate_is_per_team_goal_so_own_goals_earn_no_assist():
+    """Spec A8 S2-8: the sim draws assists per team goal, own goals included, so the rate must
+    be assists over player goals plus own goals (here 8 / 12, not 8 / 10)."""
+    import copy
+
+    from fpl.data import build_context
+    from fpl.simulate import league_assist_rate
+
+    raw = copy.deepcopy(_toy_season())
+    for rows in raw["histories"].values():
+        for row in rows:
+            row.update(goals_scored=0, assists=0, own_goals=0)
+    first = raw["histories"][1][0]
+    first.update(goals_scored=10, assists=8, own_goals=2)
+    assert abs(league_assist_rate(build_context(raw, as_of_gw=5)) - 8 / 12) < 1e-9

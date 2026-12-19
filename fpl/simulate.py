@@ -187,8 +187,9 @@ def own_goal_share(ctx: Context) -> float:
 
 
 def league_assist_rate(ctx: Context) -> float:
-    """FPL assists per goal so far this season (FPL is generous with assists)."""
-    goals = sum(r["goals_scored"] for p in ctx.players.values() for r in p.history)
+    """FPL assists per team goal so far this season (FPL is generous with assists). Own goals
+    count as team goals but never earn an assist, so they stay in the denominator (A8 S2-8)."""
+    goals = sum(r["goals_scored"] + r.get("own_goals", 0) for p in ctx.players.values() for r in p.history)
     assists = sum(r["assists"] for p in ctx.players.values() for r in p.history)
     return min(assists / goals, 1.0) if goals else DEFAULT_ASSISTS_PER_GOAL
 

@@ -1,4 +1,6 @@
 """Tests: teams (split from test_core.py, spec D59)."""
+import copy
+
 from fpl.weights import recency_weight
 from helpers import _toy_season
 
@@ -78,3 +80,37 @@ def test_ppg_weight_lifts_winning_teams_attack_using_only_past_results():
             f.update(team_h_score=9, team_a_score=0)
     again = fit_ratings(build_context(later, as_of_gw=5), 8.0, 1.0, 0.7, ppg_weight=0.2)
     assert again.attack == lifted.attack
+
+
+# ---- Spec A8 D69 (code review S2-2) ----
+
+
+def _without_fixture_rows(raw, fixture_id):
+    out = copy.deepcopy(raw)
+    for pid, rows in out["histories"].items():
+        out["histories"][pid] = [r for r in rows if r["fixture"] != fixture_id]
+    return out
+
+
+def test_a_finished_side_with_no_xg_is_fitted_on_its_goals_and_counted():
+    import pytest
+    from fpl.data import build_context
+    from fpl.teams import fit_ratings
+
+    raw = _toy_season()
+    fixture = next(f for f in raw["fixtures"] if f["event"] == 2)
+    full = fit_ratings(build_context(raw, as_of_gw=7), 8.0, 1.0, 0.7)
+    assert full.missing_xg == 0
+    gone = fit_ratings(build_context(_without_fixture_rows(raw, fixture["id"]), as_of_gw=7), 8.0, 1.0, 0.7)
+    assert gone.missing_xg == 2  # both sides of the fixture
+    # Same fit as a fixture whose players' xG add up to the goals, not the old target of 0.3 x goals.
+    same = copy.deepcopy(raw)
+    goals = {fixture["team_h"]: fixture["team_h_score"], fixture["team_a"]: fixture["team_a_score"]}
+    for rows in same["histories"].values():
+        for r in rows:
+            if r["fixture"] == fixture["id"]:
+                team = fixture["team_h"] if r["was_home"] else fixture["team_a"]
+                r["expected_goals"] = goals[team] / 4  # four players a side in the toy league
+    equal = fit_ratings(build_context(same, as_of_gw=7), 8.0, 1.0, 0.7)
+    assert equal.missing_xg == 0
+    assert gone.mu == pytest.approx(equal.mu) and gone.attack == pytest.approx(equal.attack)

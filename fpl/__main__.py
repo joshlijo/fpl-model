@@ -104,6 +104,8 @@ def main() -> None:
         ctx, gws, Settings(sims=args.sims), overrides, crowd=crowd, taker_changes=changes,
         odds=raw.get("odds"),
     )
+    if proj.ratings.missing_xg:  # spec A8 D69: say so, the ratings for those matches rest on goals alone
+        print(f"NOTE: {proj.ratings.missing_xg} finished team-matches have no player xG yet and use goals instead")
     state = load_state(ctx, raw, gws, config.get("state"))
     draft = config["draft"] if args.wildcard else None
     eo, field_size = (None, 0) if args.no_field else field.latest_field(raw, args.day)

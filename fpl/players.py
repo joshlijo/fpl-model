@@ -42,7 +42,7 @@ class Profile:
 
 
 def _team_of_row(ctx: Context, row: dict) -> int:
-    fixture = next(f for f in ctx.fixtures if f.id == row["fixture"])
+    fixture = ctx.fixture(row["fixture"])
     return fixture.home if row["was_home"] else fixture.away
 
 

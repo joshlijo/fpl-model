@@ -150,7 +150,7 @@ def simulate_side(
     defcon_count = draw_counts(defcon_mean, league.defcon_shape, rng)
     defcon_hit = defcon_count >= np.vectorize(DEFCON_THRESHOLD.get)(pos)
     yellow = rng.random((n, sims)) < rate("yellows") * frac
-    cards = -yellow.astype(float)
+    cards = yellow * float(scoring.yellow)  # spec A8 D76 (S2-8): the game's value, not a fixed -1
     if league.other_cards:  # drawn last, so the other draws match today's when this is off
         red = rng.random((n, sims)) < rate("reds") * frac
         own = rng.poisson(rate("own_goals") * frac)

@@ -38,6 +38,16 @@ class Context:
     fixtures: list
     bootstrap: dict
 
+    def fixture(self, fixture_id: int):
+        """One fixture by id (spec A8 D76, S2-9): a dict built once, rebuilt if the list changes."""
+        cache = self.__dict__.get("_by_id")
+        if cache is None or cache[0] != len(self.fixtures):
+            cache = self.__dict__["_by_id"] = (len(self.fixtures), {f.id: f for f in self.fixtures})
+        try:
+            return cache[1][fixture_id]
+        except KeyError:
+            raise ValueError(f"history row for fixture {fixture_id}, which is not in the fixture list") from None
+
     def fixtures_in(self, gw: int) -> list:
         return [f for f in self.fixtures if f.gw == gw]
 

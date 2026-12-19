@@ -190,6 +190,8 @@ def run_season_backtest(season: str, args) -> None:
     season_check(season, raw)  # a warning only: the run still goes ahead
     settings = Settings(sims=args.sims)
     gws = [w for w in archive.played_weeks(raw) if backtest.FIRST_GW <= w < build_context(raw).as_of_gw]
+    if not gws:  # spec A8 D76 (S4-8)
+        raise SystemExit(f"{season}: no weeks to backtest (none played from GW{backtest.FIRST_GW})")
     rows = backtest.run(raw, gws, settings)
     print(backtest.render(rows, settings, datetime.now().strftime("%d %b %Y %H:%M IST"), f"archive {season}"))
 
@@ -204,8 +206,13 @@ def run_season_compare(seasons: list, args) -> None:
         if not season_check(season, raw):
             continue
         gws = [w for w in archive.played_weeks(raw) if backtest.FIRST_GW <= w < build_context(raw).as_of_gw]
+        if not gws:
+            print(f"{season}: no weeks to compare, left out")
+            continue
         outs.append(backtest.compare_settings(raw, gws, Settings(sims=args.sims), changes, seeds, len(gws)))
         print(f"== {season}\n{backtest.format_comparison(changes, outs[-1])}")
+    if not outs:  # spec A8 D76 (S4-2)
+        raise SystemExit("no usable season to compare: every season failed its check or had no weeks")
     for seed, pooled in zip(seeds, backtest.pool_changes(outs)):
         c, cs = pooled["corr_change"]
         q, qs = pooled["mse_change"]
@@ -244,6 +251,8 @@ def run_replay(raw: dict, args) -> None:
             name, value = parse_setting(item)
             settings = replace(settings, **{name: value})
     last = build_context(raw).as_of_gw - 1
+    if last < args.first:  # spec A8 D76 (S4-7)
+        raise SystemExit(f"no weeks to replay: --first {args.first}, last finished week {last}")
     managers = ["model", "form"] if args.manager == "both" else [args.manager]
     results = {m: replay(raw, args.first, last, m, settings, horizon, planner, bool(settings.simulated_bench))
                for m in managers}
@@ -324,6 +333,8 @@ FIELD_CHECK_FIRST_GW = 9  # spec D23, GW9 onwards (Joshua, 2 Dec 2026: GW9-12 on
 def run_field_check(raw: dict, args) -> None:
     upcoming = build_context(raw).as_of_gw
     gws = list(range(FIELD_CHECK_FIRST_GW, upcoming))
+    if not gws:  # spec A8 D76 (S4-7)
+        raise SystemExit(f"no weeks to check: field-check starts at GW{FIELD_CHECK_FIRST_GW}, the next week is GW{upcoming}")
     picks = field.fetch_field(raw, [gws[0] - 1, *gws], args.day)
     checks = backtest.field_check(raw, gws, Settings(sims=args.sims), picks)
     print(backtest.format_field_check(checks))

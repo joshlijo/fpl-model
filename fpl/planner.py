@@ -130,9 +130,12 @@ def run_wildcard(ctx: Context, proj: Projection, state: TeamState, draft: list) 
         sc, "draft", build_problem(ctx, proj, state, include=draft, keep=tuple(draft), keep_min=15)
     )
     template_ids = tuple(p.id for p in ctx.players.values() if p.ownership > TEMPLATE_OWNERSHIP)
-    sc.template = _timed(
-        sc, "template", build_problem(ctx, proj, state, include=draft, force=template_ids)
-    )
+    try:
+        sc.template = _timed(
+            sc, "template", build_problem(ctx, proj, state, include=draft, force=template_ids)
+        )
+    except RuntimeError:  # spec A8 D76 (S3-6): the popular players may not fit one squad; skip the row
+        sc.template = None
     for changes in CHANGE_COUNTS:
         problem = build_problem(
             ctx, proj, state, include=draft, keep=tuple(draft), keep_min=15 - changes

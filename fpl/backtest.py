@@ -348,13 +348,13 @@ def _bar_measures(rows: list, team_rows: list) -> dict:
     p = pool(rows)
     m = metrics(p, "model")
     played = [r for r in p if r.played]
+    slopes = team_slopes(team_rows) if team_rows else {}  # spec A8 D76 (S4-10): once, not four times
     return {
         "corr": m.corr,
         "mae": m.mae,
         "slope": {name: slope([r for r in p if r.position == pos]) for pos, name in POSITIONS.items()},
-        "team_slope": team_slopes(team_rows)["xg"] if team_rows else float("nan"),
-        "team_parts": {k: team_slopes(team_rows)[k] for k in ("attack", "defence", "home")}
-        if team_rows else {},
+        "team_slope": slopes["xg"] if team_rows else float("nan"),
+        "team_parts": {k: slopes[k] for k in ("attack", "defence", "home")} if team_rows else {},
         "assists": {name: _assist_ratio(p, pos) for pos, name in POSITIONS.items() if pos > 1},
         # Spec D35: keeper and defender levels by source, and team goals at 0.
         "played_slope": {name: slope([r for r in played if r.position == pos])

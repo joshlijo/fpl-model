@@ -97,6 +97,8 @@ def match_odds(rows: list, bootstrap: dict, fixtures: list, shape=None) -> dict:
     for row in rows:
         if row.get("Div") != "E0":
             continue
+        if not row.get("HomeTeam") or not row.get("AwayTeam"):  # spec A8 D76 (S1-3): a blank row
+            continue
         names = [ALIASES.get(row[k], row[k]) for k in ("HomeTeam", "AwayTeam")]
         unknown = [n for n in names if n not in ids]
         if unknown:
@@ -104,7 +106,10 @@ def match_odds(rows: list, bootstrap: dict, fixtures: list, shape=None) -> dict:
         fixture = by_pair.get((ids[names[0]], ids[names[1]]))
         if fixture is None:
             continue
-        p_home, _, p_away, p_over = _probabilities(row)
+        try:
+            p_home, _, p_away, p_over = _probabilities(row)
+        except ValueError:  # a fixture with no prices yet is left to the ratings alone
+            continue
         out[fixture] = implied_goals(p_home, p_away, p_over, shape)
     return out
 

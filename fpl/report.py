@@ -86,17 +86,34 @@ def weekly_table(ctx: Context, proj: Projection, plan: Plan) -> list:
     return lines
 
 
+ROTATION_RETEST_GW = 19  # spec D41: rotation after short gaps is retested from here
+
+
+def score_note(gw: int) -> str:
+    """The note under the plan table; reads WEEK_DECAY so it can't drift from the planner (spec A8 D76)."""
+    deferred = f"deferred to GW{ROTATION_RETEST_GW}" if gw < ROTATION_RETEST_GW else "still deferred"
+    return (
+        f"The planner score is expected points with later weeks discounted (×{WEEK_DECAY} a week), minus hits "
+        "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
+        f"'vs best' compares GW{gw} on the same simulated matches. Scores within about 0.5 are a tie: "
+        "the solver stops within 0.1% of the best possible. FPL's ep_next is shown for comparison "
+        "only; it isn't used (it has no history to test). This week's start chances use the net "
+        "transfers so far for players without injury news (spec D42). Rotation after short gaps "
+        f"(festive fixtures, European weeks) isn't modelled yet (spec D41, {deferred})."
+    )
+
+
 def captain_table(ctx: Context, proj: Projection, plan: Plan, eo: dict = None) -> list:
     gw = proj.gws[0]
     field_col = " Field effective ownership |" if eo is not None else ""
     lines = [f"| Player | Expected pts | Chance of 10+ | Ownership |{field_col}",
              "|---|---|---|---|" + ("---|" if eo is not None else "")]
     for pid in sorted(plan.starters[gw], key=lambda p: -proj.mean(p, gw))[:CAPTAIN_ROWS]:
-        s = proj.summaries[pid, gw]
+        s = proj.summaries.get((pid, gw))  # spec A8 D76 (S4-5): a player with no summary shows dashes
         field_cell = f" {eo.get(pid, 0.0):.0%} |" if eo is not None else ""
+        mean_cell, ten_cell = (f"{s.mean:.1f}", f"{s.p_double_digits:.0%}") if s else ("–", "–")
         lines.append(
-            f"| {_name(ctx, pid)} | {s.mean:.1f} | {s.p_double_digits:.0%} | {ctx.players[pid].ownership:.1f}% |"
-            + field_cell
+            f"| {_name(ctx, pid)} | {mean_cell} | {ten_cell} | {ctx.players[pid].ownership:.1f}% |" + field_cell
         )
     return lines
 
@@ -124,7 +141,9 @@ def alternatives_table(ctx: Context, proj: Projection, sc: Scenarios, eo: dict =
 
 def draft_table(ctx: Context, proj: Projection, sc: Scenarios, draft: list, eo: dict = None) -> list:
     gw = proj.gws[0]
-    rows = [("Best squad", sc.best), ("Template core (all >50% owned)", sc.template)]
+    rows = [("Best squad", sc.best)]
+    if sc.template is not None:  # spec A8 D76 (S3-6): no row when that squad could not be built
+        rows.append(("Template core (all >50% owned)", sc.template))
     rows += [("Your draft as is", sc.draft)]
     rows += [(f"Draft with {k} changes", plan) for k, plan in sc.fewest_changes.items()]
     lines = [
@@ -257,15 +276,7 @@ def render(ctx: Context, proj: Projection, sc: Scenarios, state: TeamState, gene
             + (f"; this report's plans use risk {risk}." if risk else "; the others use 0 (expected points only)."),
             "",
         ]
-    note = (
-        "The planner score is expected points with later weeks discounted (×0.9 a week), minus hits "
-        "and a small cost per transfer. Compare rows with it; it isn't a points forecast. "
-        f"'vs best' compares GW{gw} on the same simulated matches. Scores within about 0.5 are a tie: "
-        "the solver stops within 0.1% of the best possible. FPL's ep_next is shown for comparison "
-        "only; it isn't used (it has no history to test). This week's start chances use the net "
-        "transfers so far for players without injury news (spec D42). Rotation after short gaps "
-        "(festive fixtures, European weeks) isn't modelled yet (spec D41, deferred to GW19)."
-    )
+    note = score_note(gw)
     timing = ", ".join(f"{k} {v:.0f} s" for k, v in sc.solve_seconds.items())
     plans = [("best", sc.best), *sc.alternatives.items(), ("draft", sc.draft), ("template", sc.template),
              *[(f"{k} changes", p) for k, p in sc.fewest_changes.items()]]

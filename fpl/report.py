@@ -64,9 +64,11 @@ def squad_table(ctx: Context, proj: Projection, plan: Plan, state: TeamState) ->
         price = state.selling.get(pid, p.price)
         total = sum(proj.mean(pid, w) for w in proj.gws)
         rng = f"{s.p10:.0f}–{s.p90:.0f}" if s else "–"
+        no_data = not p.history  # spec A8 D68 (S2-5): a 0.0 here means "never played", not "expected nothing"
+        now, whole = ("no data", "no data") if no_data else (f"{proj.mean(pid, gw):.1f}", f"{total:.1f}")
         lines.append(
             f"| {POSITION_NAMES[p.position]} | {_name(ctx, pid)} v {_opponents(ctx, p.team, gw)} "
-            f"| £{price:.1f}m | {proj.mean(pid, gw):.1f} | {rng} | {p.raw.get('ep_next') or '–'} | {total:.1f} "
+            f"| £{price:.1f}m | {now} | {'–' if no_data else rng} | {p.raw.get('ep_next') or '–'} | {whole} "
             f"| {role} |"
         )
     return lines

@@ -173,15 +173,7 @@ def build_profiles(
     profiles = {}
     for pid, player in ctx.players.items():
         sums, nineties = raw[pid]
-        peers = [
-            q
-            for q in ctx.players.values()
-            if q.position == player.position
-            and abs(q.price - player.price) <= PRICE_BAND
-            and raw[q.id][1] > 1
-            and raw[q.id][0]["team_xg"] >= MIN_TEAM_XG
-        ]
-        prior = _prior(peers, raw)
+        prior = _prior(prior_peers(ctx, player, raw), raw)
         own = _per_ninety(sums, nineties) if nineties > 0 else prior
         if sums["team_xg"] < MIN_TEAM_XG:
             # his minutes are all in matches with no team xG (a result not yet in the data):
@@ -197,6 +189,21 @@ def build_profiles(
         )
         profiles[pid] = Profile(player, rates, minutes, nineties)
     return profiles
+
+
+def prior_peers(ctx: Context, player: Player, raw: dict) -> list:
+    """Players whose rates make up this player's prior: same position, within PRICE_BAND of his price,
+    some minutes, never himself. If that band is empty the whole position stands in (spec A8 D68, S2-4)."""
+    same_position = [
+        q
+        for q in ctx.players.values()
+        if q.id != player.id
+        and q.position == player.position
+        and raw[q.id][1] > 1
+        and raw[q.id][0]["team_xg"] >= MIN_TEAM_XG
+    ]
+    in_band = [q for q in same_position if abs(q.price - player.price) <= PRICE_BAND]
+    return in_band or same_position
 
 
 def _prior(peers: list, raw: dict) -> dict:
@@ -227,6 +234,8 @@ def live_crowd(bootstrap: dict) -> dict:
     Only players with no injury flag or news: for flagged players the selling mostly repeats news
     the flags already carry (Joshua, 2 Dec 2026)."""
     total = bootstrap.get("total_players") or 0
+    if not total:  # spec A8 D68 (S2-7): without the manager count owners are unknown, so there is no signal
+        return {}
     out = {}
     for e in bootstrap["elements"]:
         if e.get("status") != "a" or e.get("news"):

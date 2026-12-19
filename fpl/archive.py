@@ -7,6 +7,7 @@ scraped after the match. Each season is converted to the API's shape so the mode
 import copy
 import csv
 import json
+import os
 import time
 import urllib.request
 from pathlib import Path
@@ -33,7 +34,8 @@ def download_season(season: str, fetch=_fetch) -> str:
         raise SystemExit(f"season {season!r} is outside spec D61; choose from {', '.join(SEASONS)}")
     folder = ARCHIVE_DIR / season
     names = ("teams.csv", "fixtures.csv", "merged_gws.csv")
-    if all((folder / name).exists() for name in names):
+    # An empty file is what an interrupted download leaves behind: it counts as missing (spec A8 D71, S1-8).
+    if all((folder / name).exists() and (folder / name).stat().st_size > 0 for name in names):
         return "already saved"
     base = f"{ARCHIVE_URL}{season}/"
     weekly = None
@@ -48,8 +50,10 @@ def download_season(season: str, fetch=_fetch) -> str:
     bodies = {"teams.csv": fetch(base + "teams.csv"), "fixtures.csv": fetch(base + "fixtures.csv"),
               "merged_gws.csv": weekly}
     folder.mkdir(parents=True, exist_ok=True)
-    for name, body in bodies.items():
-        (folder / name).write_bytes(body)
+    for name, body in bodies.items():  # each file is whole or absent: write beside it, then rename
+        temp = folder / (name + ".tmp")
+        temp.write_bytes(body)
+        os.replace(temp, folder / name)
     return "saved"
 
 

@@ -48,7 +48,10 @@ class Context:
 
 
 def next_gw(bootstrap: dict) -> int:
-    return next(e["id"] for e in bootstrap["events"] if e["is_next"])
+    upcoming = next((e["id"] for e in bootstrap["events"] if e.get("is_next")), None)
+    if upcoming is None:  # spec A8 D71 (S1-4)
+        raise SystemExit("no upcoming gameweek in the FPL data: the season is over")
+    return upcoming
 
 
 def build_context(raw: dict, as_of_gw: int = 0) -> Context:

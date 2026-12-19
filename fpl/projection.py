@@ -6,7 +6,7 @@ import numpy as np
 from .availability import availability, yellow_ban_risk
 from .data import Context
 from . import simulate, teams
-from .players import PRIOR_NINETIES, START_PRIOR, build_profiles, with_crowd
+from .players import PRIOR_NINETIES, START_PRIOR, build_profiles, use_sixty_mean, with_crowd
 from .scoring import Scoring
 from .simulate import Summary, simulate_gameweek, summarise
 from .takers import apply_taker_changes
@@ -49,6 +49,7 @@ class Settings:
     # net transfers / owners before the deadline (fitted 5.09). Live plans apply it to unflagged players.
     crowd_weight: float = 5.0
     yellow_bans: float = 1.0  # spec D43 (2 Dec 2026): 1 = chance of a 5-yellow ban lowers availability
+    sixty_mean: float = 1.0  # spec A8 D67: 1 = a 60+ start lasts his 60+ mean; 0 = the all-starts mean (old)
     penalty_moves: float = 1.0  # spec D39: 1 = move penalty share to a new first-choice taker (live only)
     # Spec D52 (Joshua, 15 Dec 2026): value the bench and the vice-captain from the simulation (plan only).
     # Spec D57 (adopted 15 Dec 2026 on branch a7-part1; passed D34 on GW4-12 and the GW13-15 holdout, both seeds):
@@ -97,6 +98,7 @@ def project(
         settings.defcon_prior,
         settings.saves_prior,
     )
+    profiles = use_sixty_mean(profiles, settings.sixty_mean)
     if use_flags and taker_changes and settings.penalty_moves:
         profiles = apply_taker_changes(ctx, profiles, taker_changes, settings.rate_half_life)
     kickoffs = ctx.kickoffs() if use_flags else None

@@ -27,6 +27,7 @@ class Minutes:
     start_minutes: float
     p_cameo: float
     cameo_minutes: float
+    sixty_minutes: float = None  # spec A8 D67: mean minutes of his 60+ starts; None = use start_minutes
 
     @property
     def expected(self) -> float:
@@ -130,14 +131,16 @@ def minutes_model(
     pulled towards the position's start rate by `start_prior` pseudo-games. A player with no
     starts of his own gets the position's 60+ chance and start minutes (spec D26)."""
     w_all = w_start = w_sixty = w_bench = w_cameo = 0.0
-    start_mins = cameo_mins = 0.0
+    start_mins = cameo_mins = sixty_mins = 0.0
     for row in player.history:
         w = recency_weight(row["round"], ctx.as_of_gw, half_life)
         w_all += w
         if row["starts"]:
             w_start += w
             start_mins += w * row["minutes"]
-            w_sixty += w * (row["minutes"] >= STARTER_MINUTES)
+            if row["minutes"] >= STARTER_MINUTES:
+                w_sixty += w
+                sixty_mins += w * row["minutes"]
         else:
             w_bench += w
             if row["minutes"] > 0:
@@ -146,12 +149,14 @@ def minutes_model(
     if w_all == 0:
         return Minutes(0.0, 0.0, 0.0, 0.0, 0.0)
     base = start_base or StartBase(0.0, 0.0, 0.0)
+    start_minutes = start_mins / w_start if w_start else base.minutes
     return Minutes(
         p_start=(w_start + start_prior * base.rate) / (w_all + start_prior),
         p_sixty_if_start=w_sixty / w_start if w_start else base.p_sixty,
-        start_minutes=start_mins / w_start if w_start else base.minutes,
+        start_minutes=start_minutes,
         p_cameo=w_cameo / w_bench if w_bench else 0.0,
         cameo_minutes=cameo_mins / w_cameo if w_cameo else 0.0,
+        sixty_minutes=sixty_mins / w_sixty if w_sixty else start_minutes,
     )
 
 
@@ -244,6 +249,16 @@ def live_crowd(bootstrap: dict) -> dict:
         selected = float(e["selected_by_percent"]) / 100 * total
         out[e["id"]] = crowd_flow(balance, selected)
     return out
+
+
+def use_sixty_mean(profiles: dict, on: float) -> dict:
+    """Spec A8 D67: `on` 0 puts every profile back on the old rule (a 60+ start lasts his all-starts mean),
+    so `fpl compare --set sixty_mean=0` can test the change. Returns new profiles; the input is unchanged."""
+    from dataclasses import replace
+
+    if on:
+        return profiles
+    return {pid: replace(p, minutes=replace(p.minutes, sixty_minutes=None)) for pid, p in profiles.items()}
 
 
 def with_crowd(profiles: dict, flow: dict, weight: float) -> dict:

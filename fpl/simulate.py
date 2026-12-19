@@ -42,7 +42,8 @@ def _minutes(profile: Profile, available: float, rng, sims: int) -> np.ndarray:
     starts = is_available & (rng.random(sims) < m.p_start)
     sixty = starts & (rng.random(sims) < m.p_sixty_if_start)
     cameo = is_available & ~starts & (rng.random(sims) < m.p_cameo)
-    full = np.clip(m.start_minutes, LONG_PLAY_MINUTES, FULL_GAME)
+    # Spec A8 D67 (S2-3): a 60+ start lasts as long as his 60+ starts did; short starts are drawn apart below
+    full = np.clip(m.start_minutes if m.sixty_minutes is None else m.sixty_minutes, LONG_PLAY_MINUTES, FULL_GAME)
     mins = np.where(sixty, full, 0.0)
     mins = np.where(starts & ~sixty, PARTIAL_START_MINUTES, mins)
     return np.where(cameo, min(m.cameo_minutes, LONG_PLAY_MINUTES - 1), mins)

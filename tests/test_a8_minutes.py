@@ -51,3 +51,4 @@ def test_sixty_mean_is_on_by_default():
     from fpl.projection import Settings
 
     assert Settings().sixty_mean == 1.0
+

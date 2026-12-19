@@ -10,7 +10,7 @@ from .weights import recency_weight
 XG_BLEND = 0.7  # target = 70% xG + 30% actual goals: xG is steadier, goals keep it honest
 RIDGE = 1.0  # pulls ratings towards average; tuned 27 Nov 2026 (spec D18), was 4
 # Separate pulls (spec D30, 30 Nov 2026): attack ratings were 5x too spread out, defence 2x.
-ATTACK_RIDGE = 32.0
+ATTACK_RIDGE = 16.0  # spec A8 D66 (19 Dec 2026), was 32 (A5): passed D34, slope, group gap and holdout
 DEFENCE_RIDGE = 4.0
 NEWTON_STEPS = 50
 MAX_STEP = 0.5  # damp Newton steps so early iterations cannot overflow

@@ -13,6 +13,8 @@ Projections are estimates, not advice. Join the model to team news and fixtures,
 - `config.local.json`: show key names only. Ask whether `state` (free transfers, chips such as an active Bench Boost) needs correcting.
 
 ## 2. Run the model
+First run `git branch --show-current` and print it. Plan from `main` (spec A8 D79). If it says `a7-part1`, stop and refuse to plan unless Joshua says so; any other branch, say so and ask.
+
 `.venv/bin/python -W ignore -m fpl plan --refresh` in the background (about 2 min, plus about 6 min for the field the first time each week). Do not tune or change weights on deadline day.
 
 ## 3. Team news

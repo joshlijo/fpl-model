@@ -229,3 +229,42 @@ def test_the_solver_finds_the_best_squad_on_a_tiny_league(monkeypatch):
         plan = optimise.solve(Problem(players=players, ev=ev, cost=cost, gws=[1], budget=budget))
         best = _brute_force_best(players, ev, cost, budget, rules, formation, 5, 2, optimise.BENCH_WEIGHT)
         assert plan.optimal and plan.objective == pytest.approx(best, rel=1e-3), (seed, plan.objective, best)
+
+
+# ---- Spec A8 D72 (code review S3-1, S3-3, S3-8) ----------------------------------------------
+
+
+def test_a_boosted_bench_player_counts_in_full_even_when_the_risk_term_would_rather_drop_him():
+    """S3-3: the Bench Boost variable only had upper bounds, so a big risk term could set it to 0 for a
+    benched player and the solver then under-counted him. With the bound, one boosted week's reported
+    objective equals the expected points of all 15 plus the captain."""
+    gws = [14]
+    players, ev, cost, owned = _toy_normal(gws, start_ev=1.0, others_ev={14: 0.1})
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                      free_transfers=1, chip_windows={"bboost": [set(gws)], "freehit": []},
+                      force_chips={14: "bboost"}, no_moves=(14,), risk=2.0,
+                      field_eo={p.id: 0.0 for p in players}, variance={p.id: 50.0 for p in players})
+    plan = solve(problem)
+    assert plan.bench_boost_gws == [14]
+    assert plan.objective == pytest.approx(plan.expected[14], abs=1e-6)
+
+
+def test_the_free_hit_week_is_chosen_on_the_risk_adjusted_score():
+    """S3-1: `Plan.objective` has the risk penalty added back, so choosing on it ignored risk."""
+    from fpl.optimise import Plan
+
+    assert Plan(objective=10.0, risk_penalty=3.0).score == 7.0
+    assert Plan(objective=10.0).score == 10.0
+
+
+def test_a_free_hit_variant_of_a_problem_without_chip_windows_keeps_the_old_bench_boost_window():
+    """S3-8: `chip_windows=None` meant Bench Boost in any week; the Free Hit variants dropped it."""
+    from fpl.optimise import _windows, _with_free_hit
+
+    gws = [13, 14]
+    players, ev, cost, owned = _toy_normal(gws)
+    problem = Problem(players=players, ev=ev, cost=cost, gws=gws, budget=75.0, start_squad=owned,
+                      chip_windows=None, bench_boost=True)
+    variant = _with_free_hit(problem, 14)
+    assert _windows(variant, wildcard=False)["bboost"] == [set(gws)]
+    assert _windows(variant, wildcard=False)["freehit"] == [{14}]

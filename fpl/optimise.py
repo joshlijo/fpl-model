@@ -92,6 +92,12 @@ class Plan:
     risk_penalty: float = 0.0  # spec D24: the risk term the solver subtracted (objective excludes it)
 
     @property
+    def score(self) -> float:
+        """What the solver maximised: expected points less the risk penalty (spec A8 D72, review S3-1).
+        `objective` has the penalty added back so reports show points; choosing between plans must not."""
+        return self.objective - self.risk_penalty
+
+    @property
     def bench_boost_gw(self):
         return self.bench_boost_gws[0] if self.bench_boost_gws else None
 
@@ -210,6 +216,9 @@ def solve(problem: Problem) -> Plan:
                 constrain({vv[p, w]: 1, c[p, w]: 1}, 0, 1)
             constrain({b[p, w]: 1, z[p, w]: -1, s[p, w]: 1}, -1, 0)
             constrain({b[p, w]: 1, bb[w]: -1}, -1, 0)
+            # Spec A8 D72 (S3-3): in a Bench Boost week every benched player scores, so b is 1. Without
+            # this lower bound a large risk term could set b to 0 and drop his points and variance.
+            constrain({b[p, w]: 1, bb[w]: -1, z[p, w]: -1, s[p, w]: 1}, -1, np.inf)
         constrain({bb[w]: 1, fh[w]: 1}, 0, 1)
     for name, chip in (("bboost", bb), ("freehit", fh)):
         for weeks in windows[name]:
@@ -310,7 +319,10 @@ def free_hit_options(problem: Problem) -> list:
 
 
 def _with_free_hit(problem: Problem, week) -> Problem:
-    windows = dict(problem.chip_windows or {})
+    # Spec A8 D72 (S3-8): with `chip_windows=None` Bench Boost is allowed in any week; start from that
+    # rather than from an empty dict, which silently switched Bench Boost off.
+    windows = (dict(problem.chip_windows) if problem.chip_windows is not None
+               else _windows(problem, wildcard=not problem.start_squad))
     windows["freehit"] = [{week}] if week is not None else []
     force = dict(problem.force_chips)
     if week is not None:
@@ -332,8 +344,8 @@ def solve_best_free_hit(problem: Problem, workers: int = None) -> tuple:
     found = [(w, p) for w, p in zip(options, plans) if p is not None]
     if not found:
         raise RuntimeError("no plan found for any Free Hit option")
-    scores = {w: (p.objective if p is not None else float("nan")) for w, p in zip(options, plans)}
-    best = max(found, key=lambda wp: wp[1].objective)[1]
+    scores = {w: (p.score if p is not None else float("nan")) for w, p in zip(options, plans)}
+    best = max(found, key=lambda wp: wp[1].score)[1]  # spec A8 D72 (S3-1): risk-adjusted, as solved
     best.optimal = all(p.optimal for _, p in found)
     return best, scores
 
@@ -386,7 +398,7 @@ def bench_boost_timing(problem: Problem, workers: int = None) -> dict:
             variant = replace(problem, chip_windows=windows,
                               force_chips={**problem.force_chips, week: "bboost"})
         plan, _ = solve_best_free_hit(variant, workers)
-        timing[week] = (plan.objective, bench_uplift(plan, variant))
+        timing[week] = (plan.score, bench_uplift(plan, variant))
     return timing
 
 

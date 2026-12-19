@@ -60,7 +60,7 @@ def _timed(scenarios: Scenarios, label: str, problem: Problem) -> Plan:
 
 def risk_inputs(proj: Projection, eo: dict, risk: float) -> dict:
     """Optimiser inputs for the D24 risk setting: field ownership and first-week variances."""
-    if eo is None or not risk:
+    if not eo or not risk:  # spec A8 D72 (S3-10): an empty field (no picks fetched) is no field
         return {}
     gw = proj.gws[0]
     variance = {pid: s.sd**2 for (pid, w), s in proj.summaries.items() if w == gw}
@@ -96,8 +96,10 @@ def run_normal(
     extra = risk_inputs(proj, eo, risk)
     sc = Scenarios(best=None)
     sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad, **extra))
+    bench_extra = {}
     if simulated_bench:  # spec D52: a second pass with the bench and vice worth what the simulation says
-        extra = {**extra, **simulated_bench_extra(ctx, proj, sc.best)}
+        bench_extra = simulated_bench_extra(ctx, proj, sc.best)
+        extra = {**extra, **bench_extra}
         sc.best = _timed(sc, "best", build_problem(ctx, proj, state, start_squad=squad, **extra))
     sc.alternatives["Roll this week"] = _timed(
         sc, "roll",
@@ -112,10 +114,10 @@ def run_normal(
     start = time.time()
     sc.bench_boost_scores = bench_boost_timing(build_problem(ctx, proj, state, start_squad=squad, **extra))
     sc.solve_seconds["bench boost timing"] = time.time() - start
-    if eo is not None and risk < LOWER_RISK:
+    if eo and risk < LOWER_RISK:  # spec A8 D72 (S3-2, S3-10): same bench and vice values as the best plan
         sc.alternatives["Lower-risk plan"] = _timed(
             sc, "lower risk",
-            build_problem(ctx, proj, state, start_squad=squad, **risk_inputs(proj, eo, LOWER_RISK)),
+            build_problem(ctx, proj, state, start_squad=squad, **risk_inputs(proj, eo, LOWER_RISK), **bench_extra),
         )
     return sc
 

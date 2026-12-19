@@ -79,3 +79,52 @@ def test_vice_is_the_best_other_starter_and_adds_chance_times_points():
 def test_zero_vice_chance_changes_nothing():
     plan = solve(_vice_problem(0.0)[0])
     assert plan.vice == {}
+
+
+# ---- Spec A8 D72 (code review S3-2, S3-10) ----------------------------------------------------
+
+
+def test_an_empty_field_is_no_field():
+    """S3-10: `{}` (no manager's picks could be fetched) passed the `is None` check, so the risk term
+    ran with every ownership at 0 and "risk against the field" became plain variance minimising."""
+    from fpl.planner import risk_inputs
+
+    class Proj:
+        gws = [16]
+        summaries = {}
+
+    assert risk_inputs(Proj, {}, 0.02) == {}
+    assert risk_inputs(Proj, None, 0.02) == {}
+    assert risk_inputs(Proj, {5: 0.4}, 0.02)["risk"] == 0.02
+
+
+def test_the_lower_risk_plan_gets_the_same_bench_and_vice_values_as_the_best_plan(monkeypatch):
+    """S3-2: with the simulated bench on, the best plan and the other plans use the D52 bench weight and
+    vice value; the lower-risk plan fell back to the flat 5% and no vice, so the two were compared on
+    different assumptions (a spurious -21 in the GW16 report)."""
+    from fpl import planner
+    from fpl.optimise import Plan
+
+    seen = {}
+
+    def fake_timed(scenarios, label, problem):
+        seen[label] = problem
+        return Plan(objective=1.0)
+
+    monkeypatch.setattr(planner, "_timed", fake_timed)
+    monkeypatch.setattr(planner, "bench_boost_timing", lambda problem: {})
+    monkeypatch.setattr(planner, "simulated_bench_extra", lambda ctx, proj, plan: {"bench_weight": 0.2, "vice_zero_chance": 0.1})
+    monkeypatch.setattr(planner, "build_problem", lambda ctx, proj, state, **kw: type("P", (), kw)())
+
+    class Proj:
+        gws = [16]
+        summaries = {}
+
+    class State:
+        squad = [1, 2]
+        chips = {}
+
+    planner.run_normal(None, Proj, State, eo={7: 0.3}, risk=0.0, simulated_bench=True)
+    assert seen["best"].bench_weight == 0.2 and seen["roll"].bench_weight == 0.2
+    assert seen["lower risk"].bench_weight == 0.2 and seen["lower risk"].vice_zero_chance == 0.1
+    assert seen["lower risk"].risk == planner.LOWER_RISK
